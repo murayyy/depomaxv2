@@ -7,7 +7,6 @@
 //   Üretim alanı: ÜRETİM rafının kalemleri
 // ============================================================================
 import { db, sayfaKorumasi } from "./firebase.js";
-import { tumSiparisleriCanliDinle } from "./veri.js?v=20261127";
 import { collection, getDocs, onSnapshot, query, where } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const THREE = window.THREE;
@@ -261,6 +260,14 @@ function yerlestir() {
 }
 
 /* palet yapma, hazır, üretim alanları */
+// Sipariş geri gönderilip tekrar geldiyse, önceki paletleme kaydı geçersiz
+function plAl(s) {
+  const p = paletlemeler.get(s.id);
+  if (!p) return null;
+  const t = (x) => x?.toDate ? x.toDate() : x ? new Date(x) : null;
+  const tg = t(s.tekrarGonderimTarihi), b = t(p.baslangic) || t(p.olusturulmaTarihi);
+  return tg && b && b < tg ? null : p;
+}
 let alanGrup = new THREE.Group(); dinamik.add(alanGrup);
 const subeAd = (s) => s.subeAdi || String(s.ad || "").split(" — ")[0] || "—";
 function alanlariKur() {
@@ -273,11 +280,11 @@ function alanlariKur() {
 
   const pBitti = (p) => !!p && (p.durum === "bitti" || (p.tamamlandi && p.durum !== "devam"));
   // Paletleme alanı: paletçinin başladığı ama bitirmediği siparişler
-  const yapma = siparisler.filter((s) => paletlemeler.get(s.id)?.durum === "devam").slice(0, 10);
+  const yapma = siparisler.filter((s) => plAl(s)?.durum === "devam").slice(0, 10);
   yapma.forEach((s, i) => {
     const t = Number(s.toplamUrun) || 0, k = t ? (Number(s.kontrolEdilenUrun) || 0) / t : 0.3;
     const x = -7.4 + Math.floor(i / 5) * 2.6, z = 0.6 + (i % 5) * 2.2;
-    const pl = paletlemeler.get(s.id) || {};
+    const pl = plAl(s) || {};
     const ys = (pl.yardimcilar || []).filter((y) => typeof y === "string" || !y.cikis).map((y) => typeof y === "string" ? y : y.ad);
     const bd = pl.baslangic?.toDate ? pl.baslangic.toDate() : null;
     ekle(x, z, 0.4 + 1.2 * Math.max(0.15, k), renkKod(subeAd(s)), { zone: "yapma", title: `${subeAd(s)}`, tag: "Paletleniyor", tagc: "#8e44ad",
@@ -286,10 +293,10 @@ function alanlariKur() {
     const L = label(subeAd(s), renkKod(subeAd(s)), 0.45); L.position.set(x, 2.1, z); alanGrup.add(L);
   });
   // Palet koyma alanı: paletlemesi biten, henüz yüklenmemiş siparişler
-  const hazir = siparisler.filter((s) => ["toplandi", "kontrol_ediliyor", "tamamlandi"].includes(s.durum) && pBitti(paletlemeler.get(s.id)));
+  const hazir = siparisler.filter((s) => ["toplandi", "kontrol_ediliyor", "tamamlandi"].includes(s.durum) && pBitti(plAl(s)));
   let hz = 0;
   hazir.forEach((s) => {
-    const pl = paletlemeler.get(s.id) || {};
+    const pl = plAl(s) || {};
     const n = Math.max(1, Math.min(6, Number(pl.toplamPalet) || Number(s.paletSayisi) || 1));
     for (let j = 0; j < n && hz < 35; j++) {
       const col = hz % 7, row = Math.floor(hz / 7); hz++;
@@ -468,7 +475,10 @@ sayfaKorumasi(["depocu", "toplayici", "kontrolor"], (k) => {
   $("geriBtn").href = { admin: "admin.html", toplayici: "toplama.html", kontrolor: "kontrol.html", depocu: "ikmal.html" }[k?.rol] || "index.html";
   yukle();
   // siparişler canlı: palet yapma ve hazır alanları anında değişir
-  tumSiparisleriCanliDinle((liste) => { siparisler = liste; if (raflar.length || gozler.length) { alanlariKur(); ozet(); } }, 7);
+  onSnapshot(query(collection(db, "siparisler"), where("durum", "in", ["toplandi", "kontrol_ediliyor", "tamamlandi"])), (snap) => {
+    siparisler = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (raflar.length || gozler.length) { alanlariKur(); ozet(); }
+  }, (err) => console.warn("siparişler okunamadı:", err.code || err.message));
   onSnapshot(query(collection(db, "paletlemeler"), where("guncellemeTarihi", ">=", new Date(Date.now() - 7 * 864e5))), (snap) => {
     paletlemeler = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
     if (raflar.length || gozler.length) { alanlariKur(); ozet(); }

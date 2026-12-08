@@ -9,7 +9,6 @@
 //   Başlanabilir: kontrolüne başlanmış (kontrol_ediliyor) ya da kontrolü bitmiş (tamamlandi) şube siparişi.
 // ============================================================================
 import { auth, signOut, sayfaKorumasi, db } from "./firebase.js";
-import { tumSiparisleriCanliDinle } from "./veri.js?v=20261127";
 import { arayuzHazirla, toast, onayIste, kacisEt } from "./utils.js";
 import {
   collection, doc, onSnapshot, query, where, getDocs, runTransaction, serverTimestamp
@@ -18,6 +17,7 @@ import {
 arayuzHazirla();
 
 const PALETLEMELER = "paletlemeler";
+const PALETLENEBILIR = ["toplandi", "kontrol_ediliyor", "tamamlandi"];
 const $ = (id) => document.getElementById(id);
 let ben = null;            // { uid, ad, rol }
 let siparisler = [];
@@ -39,6 +39,12 @@ const sure = (ms) => {
   return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(sn).padStart(2, "0");
 };
 // Eski kayıtlarda yardımcılar düz metin listesiydi
+// Sipariş geri gönderilip tekrar geldiyse, ondan önce yapılmış paletleme geçersizdir
+const eskiMi = (s, p) => {
+  const t = tarih(s?.tekrarGonderimTarihi), b = tarih(p?.baslangic) || tarih(p?.olusturulmaTarihi);
+  return !!(t && b && b < t);
+};
+const gecerli = (s) => { const p = paletlemeler.get(s.id); return p && !eskiMi(s, p) ? p : null; };
 const yardimcilar = (p) => (p?.yardimcilar || []).map((y) => typeof y === "string" ? { ad: y, giris: null, cikis: null } : y);
 
 /* ---------------- Başlat ---------------- */
@@ -48,7 +54,11 @@ sayfaKorumasi(["paletci", "toplayici", "kontrolor", "depocu"], (k) => {
   ben = { uid: auth.currentUser?.uid || "", ad: k.ad || "", rol: k.rol };
   $("kullaniciAdi").textContent = k.ad || "";
   $("rolEtiketi").textContent = k.rol;
-  tumSiparisleriCanliDinle((liste) => { siparisler = liste; ciz(); }, 4);
+  // Tarihe göre değil duruma göre: eski tarihli ya da geri gönderilip tekrar gelen siparişler de görünür
+  onSnapshot(query(collection(db, "siparisler"), where("durum", "in", PALETLENEBILIR)), (snap) => {
+    siparisler = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    ciz();
+  }, (err) => { console.error(err); toast("Siparişler okunamadı: " + (err.code || err.message), "error", 8000); });
   const sinir = new Date(Date.now() - 4 * 864e5);
   onSnapshot(query(collection(db, PALETLEMELER), where("guncellemeTarihi", ">=", sinir)), (snap) => {
     paletlemeler = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
@@ -63,7 +73,7 @@ function ciz() {
   const sipMap = new Map(siparisler.map((s) => [s.id, s]));
   const devam = [...paletlemeler.values()].filter((p) => p.durum === "devam")
     .sort((a, b) => (tarih(a.baslangic) || 0) - (tarih(b.baslangic) || 0));
-  const hazir = siparisler.filter((s) => ["kontrol_ediliyor", "tamamlandi"].includes(s.durum) && !paletlemeler.get(s.id)?.durum && !bitti(paletlemeler.get(s.id)))
+  const hazir = siparisler.filter((s) => PALETLENEBILIR.includes(s.durum) && !gecerli(s)?.durum && !bitti(gecerli(s)))
     .sort((a, b) => (tarih(a.olusturulmaTarihi) || 0) - (tarih(b.olusturulmaTarihi) || 0));
   const biten = [...paletlemeler.values()].filter((p) => bitti(p) && (tarih(p.bitis) || tarih(p.guncellemeTarihi) || 0) >= bugunBas())
     .sort((a, b) => (tarih(b.bitis) || 0) - (tarih(a.bitis) || 0));
@@ -115,6 +125,7 @@ function kontrolEtiketi(s) {
   if (!s) return "";
   if (s.durum === "tamamlandi") return '<span class="etiket" style="background:#22b066">KONTROL BİTTİ</span>';
   if (s.durum === "kontrol_ediliyor") return '<span class="etiket" style="background:#a259d9">KONTROLDE</span>';
+  if (s.durum === "toplandi") return '<span class="etiket" style="background:#64748b">KONTROL BEKLİYOR</span>';
   return "";
 }
 
@@ -142,13 +153,15 @@ async function basla(siparisId, btn) {
     const sonuc = await runTransaction(db, async (tx) => {
       const mevcut = await tx.get(ref);
       const d = mevcut.exists() ? mevcut.data() : null;
-      if (d && d.durum === "devam") return { baskasi: d.paletci || "başka biri" };
-      if (d && bitti(d)) return { bitmis: true };
+      const eski = d && eskiMi(s, d);   // geri gönderilmeden önceki paletleme: sıfırdan başla
+      if (d && !eski && d.durum === "devam") return { baskasi: d.paletci || "başka biri" };
+      if (d && !eski && bitti(d)) return { bitmis: true };
       tx.set(ref, {
         siparisId, siparisAd: s.ad || "", subeAdi: subeAd(s), durum: "devam",
         paletci: benimAdim(), paletciUid: ben.uid, baslangic: serverTimestamp(),
-        yardimcilar: [], olusturulmaTarihi: serverTimestamp(), guncellemeTarihi: serverTimestamp()
-      }, { merge: true });
+        yardimcilar: [], olusturulmaTarihi: serverTimestamp(), guncellemeTarihi: serverTimestamp(),
+        tamamlandi: false, bitis: null, bitiren: "", toplamPalet: 0, darPalet: null, genisPalet: null, not: ""
+      });
       return { tamam: true };
     });
     if (sonuc.baskasi) {

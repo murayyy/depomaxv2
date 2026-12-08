@@ -4,9 +4,9 @@
 import { auth, signOut, sayfaKorumasi } from "./firebase.js";
 import {
   katalogDinle, subeSimarisiOlustur,
-  subeSiparisleriDinle, urunleriniGetir, urunEkle,
+  subeSiparisleriDinle, urunleriniGetir, urunEkle, urunSil,
   teslimatKaydet, teslimatYenidenOnayla, siparisGuncelle
-} from "./veri.js?v=20261118";
+} from "./veri.js?v=20261127";
 import {
   arayuzHazirla, toast, onayIste, ondalikOku,
   sayiBicimle, kacisEt, excelDosyasiniOku, tarihBicimle
@@ -93,36 +93,81 @@ document.querySelectorAll("[data-sekme]").forEach(btn =>
   btn.addEventListener("click", () => sekmeGoster(btn.dataset.sekme))
 );
 
-const TASLAK_KEY = "sube_taslak";
+/* ---- TASLAK ----
+   Taslak hem bu cihazda (localStorage) hem buluta (taslaklar/{uid}) kaydedilir;
+   başka cihazdan / ertesi gün girildiğinde de gelir. 7 gün saklanır.
+   Reddedilen siparişi düzenlerken taslak kaydedilmez (o sipariş ayrı). */
+const TASLAK_OMUR = 7 * 24 * 60 * 60 * 1000;
+const FS_URL = "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+const taslakKey = () => "sube_taslak_" + (mevcutKullanici?.uid || "");
+let taslakZamanlayici = null, taslakIlkYukleme = false;
 
-function taslakKaydet() {
-  if (miktarSakla.size === 0 && notSakla.size === 0 && ozelKalemler.length === 0) return;
-  const veri = {
-    miktarlar: [...miktarSakla.entries()],
-    notlar: [...notSakla.entries()],
-    ozel: ozelKalemler,
+function taslakVerisi() {
+  return {
+    miktarlar: Object.fromEntries(miktarSakla),
+    notlar: Object.fromEntries(notSakla),
+    ozel: ozelKalemler.map((k) => ({ ...k })),
     tarih: Date.now()
   };
-  try { localStorage.setItem(TASLAK_KEY, JSON.stringify(veri)); } catch (e) {}
+}
+const taslakBos = () => miktarSakla.size === 0 && notSakla.size === 0 && ozelKalemler.length === 0;
+
+async function taslakBulut(islem, veri) {
+  const { db } = await import("./firebase.js");
+  const { doc, setDoc, getDoc, deleteDoc } = await import(FS_URL);
+  const ref = doc(db, "taslaklar", mevcutKullanici.uid);
+  if (islem === "oku") { const d = await getDoc(ref); return d.exists() ? d.data() : null; }
+  if (islem === "sil") return deleteDoc(ref);
+  return setDoc(ref, veri);
 }
 
-function taslakYukle() {
-  try {
-    const json = localStorage.getItem(TASLAK_KEY);
-    if (!json) return false;
-    const veri = JSON.parse(json);
-    // 24 saatten eski taslağı sil
-    if (Date.now() - veri.tarih > 24 * 60 * 60 * 1000) { localStorage.removeItem(TASLAK_KEY); return false; }
-    (veri.miktarlar || []).forEach(([k, v]) => miktarSakla.set(k, v));
-    (veri.notlar || []).forEach(([k, v]) => notSakla.set(k, v));
-    (veri.ozel || []).forEach(o => ozelKalemler.push(o));
-    return miktarSakla.size > 0 || ozelKalemler.length > 0;
-  } catch (e) { return false; }
+/** hemen=true: buluta hemen yaz (düğmeyle); değilse 4 sn bekleyip yaz (yazarken). */
+async function taslakKaydet(hemen = false) {
+  if (duzenlemeSiparisId || !mevcutKullanici) return false;
+  if (taslakBos()) { taslakSil(); return false; }
+  const veri = taslakVerisi();
+  try { localStorage.setItem(taslakKey(), JSON.stringify(veri)); } catch (e) {}
+  clearTimeout(taslakZamanlayici);
+  const yaz = async () => {
+    try { await taslakBulut("yaz", veri); taslakEtiketi(veri.tarih); return true; }
+    catch (e) { console.warn("Taslak buluta yazılamadı:", e.code || e.message); taslakEtiketi(veri.tarih, true); return false; }
+  };
+  if (hemen) return yaz();
+  taslakZamanlayici = setTimeout(yaz, 4000);
+  return true;
+}
+
+function taslakEtiketi(tarih, sadeceCihaz = false) {
+  const b = document.getElementById("taslakKaydetBtn");
+  if (!b) return;
+  b.textContent = tarih
+    ? `💾 Taslak Kaydet · ${new Date(tarih).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}${sadeceCihaz ? " (bu cihazda)" : ""}`
+    : "💾 Taslak Kaydet";
 }
 
 function taslakSil() {
-  try { localStorage.removeItem(TASLAK_KEY); } catch (e) {}
+  clearTimeout(taslakZamanlayici);
+  try { localStorage.removeItem(taslakKey()); localStorage.removeItem("sube_taslak"); } catch (e) {}
+  if (mevcutKullanici) taslakBulut("sil").catch(() => {});
+  taslakEtiketi(null);
 }
+
+/** Sayfa açılışında bir kez: buluttaki ve cihazdaki taslaktan yeni olanı yükler. */
+async function taslakYukle() {
+  let yerel = null, bulut = null;
+  try { yerel = JSON.parse(localStorage.getItem(taslakKey()) || localStorage.getItem("sube_taslak") || "null"); } catch (e) {}
+  try { bulut = await taslakBulut("oku"); } catch (e) { console.warn("Taslak buluttan okunamadı:", e.code || e.message); }
+  const veri = [yerel, bulut].filter((v) => v && v.tarih && Date.now() - v.tarih < TASLAK_OMUR).sort((a, b) => b.tarih - a.tarih)[0];
+  if (!veri) return false;
+  const ciftler = (x) => Array.isArray(x) ? x : Object.entries(x || {});   // eski biçim: [[id, değer]]
+  const katalogIdleri = new Set(katalogCache.map((u) => u.id));
+  ciftler(veri.miktarlar).forEach(([k, v]) => { if (katalogIdleri.has(k) && !miktarSakla.has(k)) miktarSakla.set(k, v); });
+  ciftler(veri.notlar).forEach(([k, v]) => { if (katalogIdleri.has(k) && !notSakla.has(k)) notSakla.set(k, v); });
+  if (!ozelKalemler.length) (veri.ozel || []).forEach((o) => ozelKalemler.push(o));
+  taslakEtiketi(veri.tarih);
+  return miktarSakla.size > 0 || ozelKalemler.length > 0;
+}
+
 sayfaKorumasi(["sube", "fabrika"], (kullanici) => {
   mevcutKullanici = kullanici;
   franchiseeKullanici = !!kullanici.franchisee;
@@ -138,17 +183,22 @@ sayfaKorumasi(["sube", "fabrika"], (kullanici) => {
   katalogDinle((liste) => {
     const eskiBoyut = katalogCache.length;
     katalogCache = liste.filter(u => u.aktif !== false && urunGorunurMu(u, mevcutKullanici));
-    const taslakVardi = taslakYukle();
     // Eğer kullanıcı miktar girdiyse ve katalog zaten yüklüyse yeniden render etme
     if (eskiBoyut > 0 && miktarSakla.size > 0) {
       katalogFiltrele(); // Sadece filtrele, DOM'u yıkma
     } else {
       katalogGuncellendi();
     }
-    if (taslakVardi) {
-      renderOzelKalemler();
-      butonGuncelle();
-      toast("📝 Kaydedilmiş taslak yüklendi.", "info", 4000);
+    // Taslak sadece ilk katalog yüklemesinde okunur (katalog her değiştiğinde tekrar eklenmesin)
+    if (!taslakIlkYukleme && katalogCache.length) {
+      taslakIlkYukleme = true;
+      taslakYukle().then((vardi) => {
+        if (!vardi) return;
+        renderKatalog();
+        renderOzelKalemler();
+        butonGuncelle();
+        toast("📝 Kaydedilmiş taslak yüklendi.", "info", 4000);
+      });
     }
   });
 
@@ -195,6 +245,7 @@ document.addEventListener("input", (e) => {
   if (e.target.classList.contains("aciklama-input")) {
     const id = e.target.dataset.id;
     if (id) { if (e.target.value.trim()) notSakla.set(id, e.target.value); else notSakla.delete(id); }
+    taslakKaydet();
   }
   if (e.target.id === "urunAraInput") katalogFiltrele();
 });
@@ -403,7 +454,7 @@ document.getElementById("siparisGonderBtn")?.addEventListener("click", async () 
       miktar: k.miktar, kategori: "Özel Talep", katalogDisi: true, subeNotu: k.not || ""
     }))];
     if (duzenlemeSiparisId) {
-      await siparisGuncelle(duzenlemeSiparisId, { durum: "toplaniyor", geriGonderildi: false });
+      await siparisiYenidenGonder(duzenlemeSiparisId, tumSatirlar.filter((x) => x.katalogDisi));
       duzenlemeSiparisId = null;
       const sendBtn = document.getElementById("siparisGonderBtn");
       sendBtn.textContent = "Siparişi Gönder";
@@ -411,8 +462,12 @@ document.getElementById("siparisGonderBtn")?.addEventListener("click", async () 
     } else {
       await subeSimarisiOlustur({ subeAdi: mevcutKullanici.subeAdi || mevcutKullanici.ad, subeId: mevcutKullanici.uid, olusturan: mevcutKullanici.uid, satirlar: tumSatirlar });
     }
-    miktarSakla.clear(); notSakla.clear(); ozelKalemler.length = 0; taslakSil();
+    const duzenlemeydi = !!btn.dataset.duzenleme;
+    delete btn.dataset.duzenleme;
+    miktarSakla.clear(); notSakla.clear(); ozelKalemler.length = 0;
+    if (duzenlemeydi) await taslakGeriYukle(); else taslakSil();
     document.querySelectorAll(".miktar-input, .aciklama-input").forEach(i => { i.value = ""; });
+    renderKatalog();
     renderOzelKalemler(); butonGuncelle();
     toast("✅ Sipariş gönderildi!", "success", 5000);
     sekmeGoster("gecmis");
@@ -489,7 +544,8 @@ function durumEtiketiGetir(s) {
   return DURUM_BİLGİ[s.durum] || { etiket: s.durum, sinif: "badge-gray" };
 }
 
-const teslimAlinabilir = s => s.durum === "sevk_edildi";
+// Franchise şubelere satış faturası kesilir; nakliye teslim onayı (Teslim Aldım) yoktur
+const teslimAlinabilir = s => !franchiseeKullanici && s.durum === "sevk_edildi";
 
 function renderSiparisler(liste) {
   siparislerCache = liste;
@@ -814,9 +870,11 @@ function urunEkleModalAc(siparisId) {
 }
 
 // Taslak kaydet butonu
-document.getElementById("taslakKaydetBtn")?.addEventListener("click", () => {
-  taslakKaydet();
-  toast("💾 Taslak kaydedildi. Çıkıp geri geldiğinizde yüklenir.", "success", 4000);
+document.getElementById("taslakKaydetBtn")?.addEventListener("click", async () => {
+  if (duzenlemeSiparisId) { toast("Geri gönderilen siparişi düzenliyorsunuz; taslak yerine \"Güncelle ve Gönder\" kullanın.", "info", 5000); return; }
+  if (taslakBos()) { toast("Taslağa kaydedilecek ürün yok. Önce miktar girin.", "error"); return; }
+  const bulut = await taslakKaydet(true);
+  toast(bulut ? "💾 Taslak kaydedildi. Başka cihazdan ya da sonra girdiğinizde de yüklenir." : "💾 Taslak bu cihaza kaydedildi (internet/izin sorunu, buluta yazılamadı).", bulut ? "success" : "info", 5000);
 });
 
 /* ============================================================
@@ -828,8 +886,10 @@ async function siparisiDuzenle(siparisId) {
   toast("⏳ Sipariş yükleniyor…", "info", 2000);
   try {
     const urunler = await urunleriniGetir(siparisId);
+    // Yarım kalan yeni sipariş taslağı varsa önce sakla (düzenleme bitince geri gelir)
+    await taslakKaydet(true);
     // Mevcut miktarları miktarSakla'ya yükle
-    miktarSakla.clear(); notSakla.clear();
+    miktarSakla.clear(); notSakla.clear(); ozelKalemler.length = 0; renderOzelKalemler();
     urunler.forEach(u => {
       const katalogUrun = katalogCache.find(k => k.stokKodu === u.kod || k.ad === u.ad);
       if (katalogUrun && u.miktar > 0) {
@@ -838,6 +898,7 @@ async function siparisiDuzenle(siparisId) {
       }
     });
     duzenlemeSiparisId = siparisId;
+    document.getElementById("siparisGonderBtn").dataset.duzenleme = "1";
     renderKatalog();
     butonGuncelle();
     // Gönder butonunu "Güncelle" olarak değiştir
@@ -850,5 +911,71 @@ async function siparisiDuzenle(siparisId) {
   } catch (err) {
     console.error(err);
     toast("Sipariş yüklenemedi.", "error");
+  }
+}
+
+
+/* Düzenleme bitince, yeni sipariş için kaydedilmiş taslağı geri getir */
+async function taslakGeriYukle() {
+  taslakIlkYukleme = true;
+  const vardi = await taslakYukle();
+  if (vardi) toast("📝 Yarım kalan taslağınız geri yüklendi.", "info", 4000);
+}
+
+/* Geri gönderilen (beklemede) siparişi şubenin düzenlediği haliyle yeniden gönderir:
+   - miktarı değişen satır silinip yeni miktarla eklenir (toplama/kontrol işaretleri sıfırlanır)
+   - listeden çıkarılan satır silinir, yeni eklenen ürün eklenir
+   - değişmeyen satır olduğu gibi kalır
+   - sayaçlar yeniden hesaplanır, tekrarGonderimTarihi yazılır (eski paletleme kaydı geçersiz sayılır) */
+async function siparisiYenidenGonder(siparisId, ozelSatirlar) {
+  const mevcut = await urunleriniGetir(siparisId);
+  const islemler = [];
+  const eslesen = new Set();
+  const dokunulmayan = [];
+  const satirYap = (u, miktar, not) => ({
+    kod: u.stokKodu || u.kod || "", ad: u.ad || "", miktar,
+    birim: u.birim || "", reyon: u.reyon || "",
+    ...(kisitliReyonu(u) ? { ozelReyon: kisitliReyonu(u) } : {}),
+    aciklama: not || "", barkod: u.barkod || ""
+  });
+  for (const u of mevcut) {
+    const k = katalogCache.find((x) => (u.kod && x.stokKodu === u.kod && (kisitliReyonu(x) || "") === (u.ozelReyon || "")) ) ||
+              katalogCache.find((x) => (u.kod && x.stokKodu === u.kod) || x.ad === u.ad);
+    if (!k) continue;                                  // katalog dışı / özel satır: dokunma
+    if (u.toplandi || u.eksik) {                       // depo bu satırı işlemiş: stok düştüğü için değiştirilmez
+      eslesen.add(k.id);
+      const yeni = miktarSakla.has(k.id) ? ondalikOku(miktarSakla.get(k.id)) : 0;
+      if (yeni !== Number(u.miktar)) dokunulmayan.push(u.ad);
+      continue;
+    }
+    if (!miktarSakla.has(k.id)) { islemler.push(urunSil(siparisId, u.id)); continue; }   // çıkarıldı
+    eslesen.add(k.id);
+    const yeni = ondalikOku(miktarSakla.get(k.id));
+    const not = notSakla.get(k.id) || "";
+    if (yeni === Number(u.miktar) && not === (u.aciklama || u.subeNotu || "")) continue;   // değişmedi
+    islemler.push(urunSil(siparisId, u.id).then(() => urunEkle(siparisId, satirYap(k, yeni, not))));
+  }
+  miktarSakla.forEach((v, id) => {
+    if (eslesen.has(id)) return;
+    const k = katalogCache.find((x) => x.id === id);
+    const m = ondalikOku(v);
+    if (k && m > 0) islemler.push(urunEkle(siparisId, satirYap(k, m, notSakla.get(id) || "")));
+  });
+  (ozelSatirlar || []).forEach((o) => islemler.push(urunEkle(siparisId, {
+    kod: "", ad: o.ad, miktar: ondalikOku(o.miktar), birim: o.birim || "", reyon: "", aciklama: o.subeNotu || "", barkod: "", katalogDisi: true
+  })));
+  await Promise.all(islemler);
+
+  const son = await urunleriniGetir(siparisId);
+  const say = (f) => son.filter(f).length;
+  const toplanan = say((u) => u.toplandi), eksik = say((u) => u.eksik);
+  await siparisGuncelle(siparisId, {
+    durum: "toplaniyor", geriGonderildi: false,
+    tekrarGonderimTarihi: new Date(),
+    toplamUrun: son.length, toplananUrun: toplanan, eksikUrun: eksik, kontrolEdilenUrun: say((u) => u.kontrol),
+    ...(toplanan + eksik === 0 ? { toplamaBaslangic: null } : {})
+  });
+  if (dokunulmayan.length) {
+    toast(`⚠ Depo şu ürünleri zaten topladığı için değiştirilemedi: ${dokunulmayan.join(", ")}. Merkeze bildirin.`, "info", 9000);
   }
 }

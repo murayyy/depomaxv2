@@ -3,7 +3,6 @@
 // Kaynak: siparisler (son 7 gün) + eksik işaretli ürünler (alt koleksiyon)
 // ============================================================================
 import { db, sayfaKorumasi } from "./firebase.js";
-import { tumSiparisleriCanliDinle } from "./veri.js?v=20261127";
 import { collection, getDocs, query, where, onSnapshot, orderBy } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const STAGES = [
@@ -41,7 +40,7 @@ function asama(s) {
     case "toplandi":
     case "kontrol_ediliyor": return "kontrol";
     // Kontrol bitti + paletçi "bitirdim" dedi -> Paletlendi; palet bitmediyse kontrol & palet sütununda kalır
-    case "tamamlandi": return paletBitti(paletlemeler.get(s.id)) ? "hazir" : "kontrol";
+    case "tamamlandi": return paletBitti(plAl(s)) ? "hazir" : "kontrol";
     case "sevk_edildi":
     case "teslim_edildi": return bugun(tarih(s.sevkTarihi)) ? "yolda" : null;
     default: return null;
@@ -50,15 +49,22 @@ function asama(s) {
 
 let siparisler = [];
 let paletlemeler = new Map();   // siparisId -> paletleme kaydı (paletçi ekranından)
-const paletBitti = (p) => !!p && (p.durum === "bitti" || (p.tamamlandi && p.durum !== "devam"));
-const paletSayisi = (s) => Number(s.paletSayisi) || Number(paletlemeler.get(s.id)?.toplamPalet) || 0;
-const darGenis = (s) => {
+// Sipariş geri gönderilip tekrar geldiyse, önceki paletleme kaydı geçersiz
+function plAl(s) {
   const p = paletlemeler.get(s.id);
+  if (!p) return null;
+  const t = tarih(s.tekrarGonderimTarihi), b = tarih(p.baslangic) || tarih(p.olusturulmaTarihi);
+  return t && b && b < t ? null : p;
+}
+const paletBitti = (p) => !!p && (p.durum === "bitti" || (p.tamamlandi && p.durum !== "devam"));
+const paletSayisi = (s) => Number(s.paletSayisi) || Number(plAl(s)?.toplamPalet) || 0;
+const darGenis = (s) => {
+  const p = plAl(s);
   const dar = s.darPalet ?? p?.darPalet, genis = s.genisPalet ?? p?.genisPalet;
   return dar != null ? ` (${dar} dar, ${genis || 0} geniş)` : "";
 };
 function paletSatiri(s) {
-  const p = paletlemeler.get(s.id);
+  const p = plAl(s);
   if (!p || (!p.durum && !p.tamamlandi)) return `<div class="m"><span>Palet</span><span style="color:var(--mute)">başlanmadı</span></div>`;
   if (paletBitti(p)) return `<div class="m"><span>Palet ✓</span><span>${Number(p.toplamPalet) || 0} palet${p.darPalet != null ? ` · ${p.darPalet}D ${p.genisPalet || 0}G` : ""}</span></div>`;
   const ys = (p.yardimcilar || []).filter((y) => typeof y === "string" || !y.cikis).length;
@@ -184,7 +190,7 @@ function ciz() {
     ekle(s.toplamaBaslangic, `${s.toplayanKullanici || "Toplayıcı"} ${ad} siparişini toplamaya başladı.`);
     ekle(s.toplamaBitis, `${ad} toplandı${s.eksikUrun ? `, ${s.eksikUrun} kalem eksik` : ""}. Kontrole geçti.`);
     ekle(s.kontrolBitis, `${ad} kontrol edildi.`);
-    const pl = paletlemeler.get(s.id);
+    const pl = plAl(s);
     if (pl) {
       ekle(pl.baslangic, `${pl.paletci || "Paletçi"} ${ad} paletlemesine başladı.`);
       ekle(pl.bitis, `${ad} paletlendi: ${Number(pl.toplamPalet) || 0} palet${pl.darPalet != null ? ` (${pl.darPalet} dar, ${pl.genisPalet || 0} geniş)` : ""}.`);
@@ -206,7 +212,8 @@ function kart(s) {
   const etiket = [
     s.kaynak === "fabrika" ? '<span class="tag">FABRİKA</span>' : "",
     s.aciliyet === "acil" ? '<span class="tag" style="background:var(--red)">ACİL</span>' : "",
-    s.durum === "beklemede" || s.geriGonderildi ? '<span class="tag" style="background:var(--s2)">GERİ GÖNDERİLDİ</span>' : ""
+    s.durum === "beklemede" || s.geriGonderildi ? '<span class="tag" style="background:var(--s2)">GERİ GÖNDERİLDİ</span>' : "",
+    s.durum !== "beklemede" && !s.geriGonderildi && s.tekrarGonderimTarihi ? '<span class="tag" style="background:var(--s1)">TEKRAR GELDİ</span>' : ""
   ].join("");
   let satir;
   if (s._a === "bekliyor") {
@@ -217,7 +224,7 @@ function kart(s) {
   } else if (s._a === "kontrol") {
     satir = `<span>${s.durum === "tamamlandi" ? "Kontrol ✓" : s.durum === "kontrol_ediliyor" ? "Kontrol ediliyor" : "Kontrol bekliyor"}</span><span>${esc(s.kontrolBaşlayan || "")}</span>`;
   } else if (s._a === "hazir") {
-    const p = paletlemeler.get(s.id);
+    const p = plAl(s);
     const hazirAn = [tarih(s.kontrolBitis), tarih(p?.bitis)].filter(Boolean).sort((a, b) => b - a)[0];
     satir = `<span>${paletSayisi(s)} palet${darGenis(s)}</span><span>${hazirAn ? `${sure(dk(hazirAn))} yükleme bekliyor` : ""}</span>`;
   } else {
@@ -264,10 +271,16 @@ sayfaKorumasi(["depocu", "toplayici", "kontrolor"], (kullanici) => {
   uyanikTut();
   geriAyarla(kullanici);
   cevrimiciDinle();
-  tumSiparisleriCanliDinle((liste) => {
+  // Tarihe göre değil duruma göre dinlenir: eski tarihli ya da geri gönderilip tekrar gelen siparişler kaybolmaz.
+  // Yola çıkanlar için ayrıca bugünün sevkleri dinlenir.
+  let aktifler = [], bugunSevk = [];
+  const birlestir = () => {
+    const m = new Map();
+    [...aktifler, ...bugunSevk].forEach((x) => m.set(x.id, x));
+    const liste = [...m.values()];
     $("hata").classList.add("hidden");
     if (gorulen) {
-      const yeni = liste.filter((s) => !gorulen.has(s.id) && asama(s));
+      const yeni = liste.filter((s) => !gorulen.has(s.id) && asama(s) === "bekliyor");
       yeni.forEach((s) => yeniler.add(s.id));
       if (yeni.length) bipCal();
     }
@@ -276,7 +289,14 @@ sayfaKorumasi(["depocu", "toplayici", "kontrolor"], (kullanici) => {
     ciz();
     if (detayId) detayBaslik();
     eksikleriGuncelle(liste.filter((s) => asama(s)));
-  }, 7);
+  };
+  const hata = (e) => { $("hata").textContent = "Bağlantı sorunu: " + (e.code || e.message); $("hata").classList.remove("hidden"); };
+  onSnapshot(query(collection(db, "siparisler"), where("durum", "in", ["beklemede", "toplaniyor", "toplandi", "kontrol_ediliyor", "tamamlandi"])), (snap) => {
+    aktifler = snap.docs.map((d) => ({ id: d.id, ...d.data() })); birlestir();
+  }, hata);
+  onSnapshot(query(collection(db, "siparisler"), where("sevkTarihi", ">=", bugunBas())), (snap) => {
+    bugunSevk = snap.docs.map((d) => ({ id: d.id, ...d.data() })); birlestir();
+  }, hata);
   // paletçi kayıtları (son 7 gün)
   onSnapshot(query(collection(db, "paletlemeler"), where("guncellemeTarihi", ">=", new Date(Date.now() - 7 * 864e5))), (snap) => {
     paletlemeler = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
