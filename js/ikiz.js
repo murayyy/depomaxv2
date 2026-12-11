@@ -242,14 +242,26 @@ function yerlestir() {
   for (const r of raflar) {
     const rid = RAF_ID(r.ad);
     if (norm(r.ad).replace("Ü", "U").replace("İ", "I") === "URETIM") { urunRaf = r; continue; }
-    for (const k of r.kalemler) {
+    // Karışık palet: aynı paletGrup'taki ürünler tek palet yerinde durur (palet sayısını tutan kalem önce)
+    const gruplar = new Map();
+    r.kalemler.forEach((k) => { if (k.paletGrup) { if (!gruplar.has(k.paletGrup)) gruplar.set(k.paletGrup, []); gruplar.get(k.paletGrup).push(k); } });
+    const sirali = [...r.kalemler].sort((a, b) => (a.paletGrup || "").localeCompare(b.paletGrup || "") || (Number(b.palet) || 0) - (Number(a.palet) || 0));
+    const grupYuva = new Map();   // paletGrup -> ilk yuva
+    for (const k of sirali) {
+      const g = k.paletGrup && gruplar.get(k.paletGrup).length > 1 ? k.paletGrup : "";
+      if (g && grupYuva.has(g)) {   // grubun paleti zaten yerleşti: bu ürünü o palete ekle
+        const ana = grupYuva.get(g).pal;
+        (ana.ekUrunler = ana.ekUrunler || []).push({ kod: k.stokKodu || "", ad: k.ad || "", miktar: Number(k.miktar) || 0, birim: k.birim || "", skt: k.skt || "" });
+        continue;
+      }
       const pal = { tip: "raf", kod: k.stokKodu || "", ad: k.ad || "", miktar: Number(k.miktar) || 0, birim: k.birim || "", palet: Number(k.palet) || 0,
         skt: k.skt || "", giris: k.girisTarihi || "", cari: k.cari || "", not: k.not || "", raf: r.ad, h: 150, fill: 1 };
       if (!rid || !k.kat || !k.bolme) { yersiz.push({ ...pal, neden: !rid ? `${r.ad} rafı sahnede yok` : `${r.ad}: kat/bölme yok` }); continue; }
       const adet = Math.max(1, Math.min(3, pal.palet || 1));
       const bos = yuvaBul(rid, k.bolme - 1, k.kat - 1).filter((x) => !x.pal);
       if (!bos.length) { yersiz.push({ ...pal, neden: `${rid} Kat ${k.kat}/Böl. ${k.bolme} dolu ya da yok` }); continue; }
-      bos.slice(0, adet).forEach((s, i) => { s.pal = { ...pal, parca: adet > 1 ? `${i + 1}/${adet}` : "" }; });
+      bos.slice(0, adet).forEach((s, i) => { s.pal = { ...pal, karisik: !!g, parca: adet > 1 ? `${i + 1}/${adet}` : "" }; });
+      if (g) grupYuva.set(g, bos[0]);
     }
   }
   slots.forEach((s) => s.pal && paletKur(s));
@@ -323,7 +335,8 @@ const durum = (p) => {
   if (g != null && g <= 30) return "skt";
   return "ok";
 };
-const eslesir = (p) => !sorgu || norm(p.kod).toLowerCase().includes(sorgu) || norm(p.ad).toLocaleLowerCase("tr").includes(sorgu);
+const eslesir = (p) => !sorgu || norm(p.kod).toLowerCase().includes(sorgu) || norm(p.ad).toLocaleLowerCase("tr").includes(sorgu)
+  || (p.ekUrunler || []).some((e) => norm(e.kod).toLowerCase().includes(sorgu) || norm(e.ad).toLocaleLowerCase("tr").includes(sorgu));
 function boya() {
   let n = 0;
   for (const s of slots) {
@@ -358,13 +371,14 @@ function ozet() {
 function toplam(kod) {
   let t = 0, n = 0, birim = "";
   slots.forEach((s) => { if (s.pal && s.pal.kod === kod && !s.pal.parca?.match(/^[2-9]/)) { t += s.pal.miktar; n++; birim = birim || s.pal.birim; } });
+  slots.forEach((s) => (s.pal?.ekUrunler || []).forEach((e) => { if (e.kod === kod) { t += e.miktar; n++; birim = birim || e.birim; } }));
   yersiz.forEach((p) => { if (p.kod === kod) { t += p.miktar; n++; } });
   return { t, n, birim };
 }
 function detay(s) {
   const el = $("detail"), p = s.pal; if (!p) return;
   const st = durum(p);
-  const stTxt = { ok: "Raf paleti", goz: "Toplama gözü", low: "İkmal gerekli", skt: "SKT yaklaşıyor", gecti: "SKT geçmiş" }[st];
+  const stTxt = { ok: p.karisik ? "Karışık palet" : "Raf paleti", goz: "Toplama gözü", low: "İkmal gerekli", skt: "SKT yaklaşıyor", gecti: "SKT geçmiş" }[st];
   let satir;
   if (p.tip === "goz") {
     let kaynak = null, bd = 1e9;
@@ -375,7 +389,8 @@ function detay(s) {
     const d = gunFark(p.skt);
     satir = `<dt>Raf</dt><dd>${esc(p.raf)}</dd><dt>Miktar</dt><dd>${sayi(p.miktar)} ${esc(p.birim)}${p.palet ? ` · ${p.palet} palet` : ""}${p.parca ? ` (${p.parca})` : ""}</dd>
       <dt>SKT</dt><dd>${p.skt ? `${tarihYaz(p.skt)}${d != null ? ` (${d} gün)` : ""}` : "—"}</dd><dt>Giriş</dt><dd>${esc(p.giris || "—")}</dd>
-      ${p.cari ? `<dt>Cari</dt><dd>${esc(p.cari)}</dd>` : ""}${p.not ? `<dt>Not</dt><dd>${esc(p.not)}</dd>` : ""}`;
+      ${p.cari ? `<dt>Cari</dt><dd>${esc(p.cari)}</dd>` : ""}${p.not ? `<dt>Not</dt><dd>${esc(p.not)}</dd>` : ""}
+      ${(p.ekUrunler || []).length ? `<dt>🔀 Aynı palette</dt><dd>${p.ekUrunler.map((e) => `${esc(e.kod)} ${esc(e.ad)} · ${sayi(e.miktar)} ${esc(e.birim)}${e.skt ? ` · SKT ${tarihYaz(e.skt)}` : ""}`).join("<br>")}</dd>` : ""}`;
   }
   const tt = p.kod ? toplam(p.kod) : null;
   el.innerHTML = `<h2>${esc(p.ad || p.kod)}</h2><p style="margin:0 0 10px"><span class="tag" style="background:${ST[st]}">${stTxt}</span></p>

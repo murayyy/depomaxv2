@@ -7,9 +7,8 @@ import {
   rafKalemleriDinle, rafKalemiEkle, rafKalemiGuncelle, rafKalemiSil,
   rafHareketiKaydet, rafHareketleriniGetir, tumRaflariGetir,
   katalogDinle
-} from "./veri.js?v=20261112";
+} from "./veri.js?v=20261210";
 import { arayuzHazirla, toast, onayIste, kacisEt, sayiBicimle, ondalikOku } from "./utils.js";
-import { ikmalUyarisiniBaslat } from "./ikmal-uyari.js?v=20261030c";
 
 arayuzHazirla();
 
@@ -30,7 +29,6 @@ sayfaKorumasi(["depocu", "admin"], (kullanici) => {
     render();
   });
   katalogDinle((liste) => { katalogCache = liste.filter((u) => u.aktif !== false); });
-  ikmalUyarisiniBaslat(); // toplama gözü azalınca bu sayfada da ses + sayaç
 });
 
 document.getElementById("cikisBtn").addEventListener("click", async () => {
@@ -76,6 +74,52 @@ function dolulukHesapla(raf) {
   const kapasite = Number(raf.kapasite) || 0;
   const oran = kapasite > 0 ? kullanilanPalet / kapasite : 0;
   return { kullanilanPalet, kapasite, oran, bosKalan: Math.max(0, kapasite - kullanilanPalet) };
+}
+
+/* ---- Karışık palet (aynı palette birden fazla ürün) ----
+   Kalemler aynı paletGrup değerini taşır. Palet sayısı gruptaki TEK kalemde durur (diğerleri 0),
+   böylece doluluk doğru hesaplanır. Taşıma / kat değişimi bütün palete uygulanır. */
+function kalemGruplari(kalemler) {
+  const gruplar = [], gMap = new Map();
+  kalemler.forEach((k) => {
+    if (k.paletGrup) {
+      let g = gMap.get(k.paletGrup);
+      if (!g) { g = { karisik: true, kalemler: [], palet: 0 }; gMap.set(k.paletGrup, g); gruplar.push(g); }
+      g.kalemler.push(k); g.palet += Number(k.palet) || 0;
+    } else gruplar.push({ karisik: false, kalemler: [k], palet: Number(k.palet) || 0 });
+  });
+  // Tek kalemi kalmış grup artık karışık değil
+  gruplar.forEach((g) => { if (g.karisik && g.kalemler.length < 2) g.karisik = false; });
+  return gruplar;
+}
+const grupUyeleri = (rafId, kalem) => kalem?.paletGrup
+  ? (rafKalemleriMap.get(rafId) || []).filter((k) => k.paletGrup === kalem.paletGrup) : [kalem];
+
+function kalemSatiri(k, raf, grupta) {
+  return `
+              <div class="kalem-satir" data-kalem="${k.id}" data-raf="${raf.id}">
+                <div class="kalem-satir__ad">
+                  <div style="font-weight:600;">${kacisEt(k.ad)}</div>
+                  <div style="font-size:11px;color:var(--color-ink-soft);">
+                    ${k.stokKodu ? `<span class="cell-code">${kacisEt(k.stokKodu)}</span> · ` : ""}
+                    ${grupta ? "" : (k.kat ? `Kat ${k.kat} / Böl.${k.bolme}` : '<span style="color:#F59E0B;">⚠ Kat/bölme belirsiz</span>')}
+                    ${k.cari ? ` · ${kacisEt(k.cari)}` : ""}
+                    ${k.skt ? ` · SKT: ${k.skt}` : ""}
+                  </div>
+                </div>
+                <div class="kalem-satir__miktar">${sayiBicimle(k.miktar)} ${kacisEt(k.birim)}</div>
+                ${grupta ? "" : `<div style="font-size:11px;color:var(--color-ink-soft);">${k.palet || 0} plt</div>`}
+                <button class="btn btn-ghost btn-sm" data-kalemduzenle="${k.id}" data-kalemraf="${raf.id}" title="Düzenle">✏</button>
+                <button class="btn btn-ghost btn-sm" data-kalemsil="${k.id}" data-kalemraf="${raf.id}" title="Çıkış / Taşı">↗</button>
+                <button class="btn btn-danger btn-sm" data-kalemkaldir="${k.id}" data-kalemraf="${raf.id}" title="Sil">🗑</button>
+              </div>`;
+}
+
+/** Palet sayısını tutan kalem raftan kalkıyorsa paleti gruptaki başka bir kaleme devreder. */
+async function paletiDevret(rafId, kalem, kalanPalet) {
+  if (!kalem.paletGrup || !(kalanPalet > 0)) return;
+  const diger = grupUyeleri(rafId, kalem).find((k) => k.id !== kalem.id);
+  if (diger) await rafKalemiGuncelle(rafId, diger.id, { palet: (Number(diger.palet) || 0) + kalanPalet });
 }
 
 function dolulukSinif(oran) {
@@ -143,23 +187,12 @@ function render() {
         <!-- Ürün listesi -->
         ${kalemler.length > 0 ? `
           <div class="kalem-liste">
-            ${kalemler.map((k) => `
-              <div class="kalem-satir" data-kalem="${k.id}" data-raf="${raf.id}">
-                <div class="kalem-satir__ad">
-                  <div style="font-weight:600;">${kacisEt(k.ad)}</div>
-                  <div style="font-size:11px;color:var(--color-ink-soft);">
-                    ${k.stokKodu ? `<span class="cell-code">${kacisEt(k.stokKodu)}</span> · ` : ""}
-                    ${k.kat ? `Kat ${k.kat} / Böl.${k.bolme}` : '<span style="color:#F59E0B;">⚠ Kat/bölme belirsiz</span>'}
-                    ${k.cari ? ` · ${kacisEt(k.cari)}` : ""}
-                    ${k.skt ? ` · SKT: ${k.skt}` : ""}
-                  </div>
-                </div>
-                <div class="kalem-satir__miktar">${sayiBicimle(k.miktar)} ${kacisEt(k.birim)}</div>
-                <div style="font-size:11px;color:var(--color-ink-soft);">${k.palet || 0} plt</div>
-                <button class="btn btn-ghost btn-sm" data-kalemduzenle="${k.id}" data-kalemraf="${raf.id}" title="Düzenle / Taşı">✏</button>
-                <button class="btn btn-ghost btn-sm" data-kalemsil="${k.id}" data-kalemraf="${raf.id}" title="Çıkış / Taşı">↗</button>
-                <button class="btn btn-danger btn-sm" data-kalemkaldir="${k.id}" data-kalemraf="${raf.id}" title="Sil">🗑</button>
-              </div>`).join("")}
+            ${kalemGruplari(kalemler).map((g) => g.karisik ? `
+              <div class="karisik-palet">
+                <div class="karisik-palet__baslik"><span>🔀 Karışık palet · ${g.kalemler.length} ürün</span>
+                  <span>${g.palet} plt · ${g.kalemler[0].kat ? `Kat ${g.kalemler[0].kat} / Böl.${g.kalemler[0].bolme}` : "kat/bölme belirsiz"}</span></div>
+                ${g.kalemler.map((k) => kalemSatiri(k, raf, true)).join("")}
+              </div>` : kalemSatiri(g.kalemler[0], raf, false)).join("")}
           </div>` : `<div style="font-size:12px;color:var(--color-ink-soft);margin-top:8px;">Rafta ürün yok</div>`}
 
         ${raf.aciklama ? `<div style="font-size:11.5px;color:var(--color-ink-soft);margin-top:10px;">📝 ${kacisEt(raf.aciklama)}</div>` : ""}
@@ -208,6 +241,7 @@ function render() {
         miktar: kalem.miktar, palet: kalem.palet, birim: kalem.birim,
         yapan: mevcutKullanici.ad || mevcutKullanici.uid, not: "Manuel silme"
       });
+      await paletiDevret(btn.dataset.kalemraf, kalem, Number(kalem.palet) || 0);
       await rafKalemiSil(btn.dataset.kalemraf, btn.dataset.kalemkaldir);
       toast(`${kalem.ad} raftan silindi.`, "success");
     });
@@ -332,6 +366,14 @@ function urunEkleModalAc(rafId) {
           <div class="field"><label>SKT (Son Kullanma Tarihi)</label><input class="input" type="date" id="ueSkt" /></div>
         </div>
         <div class="field"><label>Not</label><input class="input" id="ueNot" placeholder="İsteğe bağlı…" /></div>
+        <div style="background:rgba(168,85,247,.06);border:1px dashed #A855F7;border-radius:8px;padding:8px 10px;margin-bottom:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <span style="font-size:12.5px;font-weight:600;color:#7E22CE;">🔀 Bu palette başka ürün de var mı?</span>
+            <button class="btn btn-ghost btn-sm" type="button" id="ekUrunBtn">+ Aynı palete ürün ekle</button>
+          </div>
+          <div id="ekUrunler" style="margin-top:6px;"></div>
+          <div id="ekUrunNot" class="u-hidden" style="font-size:11.5px;color:var(--color-ink-soft);">Hepsi aynı kat/bölmeye, tek palet olarak kaydedilir. Palet sayısı yukarıdaki değerdir.</div>
+        </div>
         <div class="modal__actions">
           <button class="btn btn-ghost" data-role="iptal">Vazgeç</button>
           <button class="btn btn-primary" data-role="ekle">Ekle</button>
@@ -362,9 +404,36 @@ function urunEkleModalAc(rafId) {
     if (s) { ueAdEl.value = s.ad || ""; katalogDoldur(s); }
   });
 
+  // Aynı palete ek ürün satırları
+  let ekSayac = 0;
+  document.getElementById("ekUrunBtn").onclick = () => {
+    const i = ekSayac++;
+    const div = document.createElement("div");
+    div.className = "ek-urun-satir"; div.dataset.ek = i;
+    div.innerHTML = `
+      <div class="field" style="margin:0"><label>Ürün</label><input class="input" data-f="ad" list="katAdList" autocomplete="off" /></div>
+      <div class="field" style="margin:0"><label>Stok kodu</label><input class="input" data-f="kod" list="katKodList" autocomplete="off" /></div>
+      <div class="field" style="margin:0"><label>Miktar</label><input class="input" data-f="miktar" inputmode="decimal" /></div>
+      <div class="field" style="margin:0"><label>Birim</label><input class="input" data-f="birim" value="KG" /></div>
+      <button class="btn btn-danger btn-sm" type="button" title="Çıkar">✕</button>
+      <div class="field" style="margin:0;grid-column:1/-1"><label>SKT (farklıysa)</label><input class="input" type="date" data-f="skt" /></div>`;
+    const ad = div.querySelector('[data-f="ad"]'), kod = div.querySelector('[data-f="kod"]'), birim = div.querySelector('[data-f="birim"]');
+    ad.addEventListener("change", () => { const u = katalogCache.find((x) => x.ad === ad.value); if (u) { if (!kod.value) kod.value = u.stokKodu || ""; if (u.birim) birim.value = u.birim; } });
+    kod.addEventListener("change", () => { const u = katalogCache.find((x) => x.stokKodu === kod.value); if (u) { ad.value = u.ad || ""; if (u.birim) birim.value = u.birim; } });
+    div.querySelector("button").onclick = () => { div.remove(); document.getElementById("ekUrunNot").classList.toggle("u-hidden", !document.querySelector("[data-ek]")); };
+    document.getElementById("ekUrunler").appendChild(div);
+    document.getElementById("ekUrunNot").classList.remove("u-hidden");
+    ad.focus();
+  };
+
   root.querySelector('[data-role="ekle"]').onclick = async () => {
     const ad = document.getElementById("ueAd").value.trim();
     if (!ad) { toast("Ürün adı zorunlu.", "error"); return; }
+    const ekler = [...document.querySelectorAll("#ekUrunler [data-ek]")].map((d) => ({
+      ad: d.querySelector('[data-f="ad"]').value.trim(), stokKodu: d.querySelector('[data-f="kod"]').value.trim(),
+      miktar: ondalikOku(d.querySelector('[data-f="miktar"]').value), birim: d.querySelector('[data-f="birim"]').value.trim() || "KG",
+      skt: d.querySelector('[data-f="skt"]').value || ""
+    })).filter((e) => e.ad);
     const veri = {
       ad, stokKodu: document.getElementById("ueKod").value.trim(),
       cari: document.getElementById("ueCari").value.trim(),
@@ -377,10 +446,20 @@ function urunEkleModalAc(rafId) {
       skt: document.getElementById("ueSkt").value || "",
       not: document.getElementById("ueNot").value.trim()
     };
-    await rafKalemiEkle(rafId, veri);
-    await rafHareketiKaydet({ rafId, rafAd: raf?.ad, tip: "giris", ...veri, yapan: mevcutKullanici.ad || mevcutKullanici.uid });
+    if (ekler.length && !(veri.palet > 0)) veri.palet = 1;   // karışık palet en az 1 palettir
+    const paletGrup = ekler.length ? "PG" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) : "";
+    const ref = await rafKalemiEkle(rafId, veri);
+    if (paletGrup) await rafKalemiGuncelle(rafId, ref.id, { paletGrup });
+    await rafHareketiKaydet({ rafId, rafAd: raf?.ad, tip: "giris", ...veri, yapan: mevcutKullanici.ad || mevcutKullanici.uid,
+      ...(paletGrup ? { not: [veri.not, "karışık palet"].filter(Boolean).join(" · ") } : {}) });
+    for (const e of ekler) {
+      const ek = { ...veri, ...e, skt: e.skt || veri.skt, palet: 0, not: "Karışık palet: " + veri.ad };
+      const r2 = await rafKalemiEkle(rafId, ek);
+      await rafKalemiGuncelle(rafId, r2.id, { paletGrup });
+      await rafHareketiKaydet({ rafId, rafAd: raf?.ad, tip: "giris", ...ek, yapan: mevcutKullanici.ad || mevcutKullanici.uid });
+    }
     kapat();
-    toast(`${veri.ad} rafa eklendi.`, "success");
+    toast(ekler.length ? `🔀 Karışık palet rafa eklendi: ${[veri.ad, ...ekler.map((e) => e.ad)].join(" + ")}` : `${veri.ad} rafa eklendi.`, "success", ekler.length ? 5000 : 3000);
   };
 }
 
@@ -426,6 +505,7 @@ function kalemCikisModalAc(rafId, kalemId) {
   const raf = rafListesi.find((r) => r.id === rafId);
   const kalem = (rafKalemleriMap.get(rafId) || []).find((k) => k.id === kalemId);
   if (!kalem) return;
+  const grup = grupUyeleri(rafId, kalem);
   const root = document.getElementById("modalRoot");
   const hedefRafOptions = rafListesi.filter(r => r.id !== rafId)
     .map(r => `<option value="${r.id}">${kacisEt(r.ad)}</option>`).join("");
@@ -433,6 +513,11 @@ function kalemCikisModalAc(rafId, kalemId) {
     <div class="modal-backdrop" data-role="backdrop">
       <div class="modal">
         <h3>↗ Çıkış / Taşı — ${kacisEt(kalem.ad)}</h3>
+        ${grup.length > 1 ? `<div style="background:rgba(168,85,247,.08);border:1px dashed #A855F7;border-radius:8px;padding:8px 10px;margin-bottom:8px;font-size:12.5px;">
+          🔀 <b>Karışık palet:</b> ${grup.map((g) => kacisEt(g.ad)).join(" + ")}
+          <label style="display:flex;gap:6px;align-items:center;margin-top:6px;font-weight:600;"><input type="checkbox" id="butunPalet" checked /> Taşırken paleti bütün olarak taşı (hepsi birlikte)</label>
+          <div style="color:var(--color-ink-soft);margin-top:2px;">Kat değişimi her zaman bütün palete uygulanır. Sadece bu ürünü çıkarıyorsanız (toplamaya, fire) işaret önemli değil.</div>
+        </div>` : ""}
         <p style="font-size:13px;">
           Mevcut: <b>${sayiBicimle(kalem.miktar)} ${kacisEt(kalem.birim)}, ${kalem.palet || 0} palet</b>
           ${kalem.kat ? ` · Kat ${kalem.kat} Böl.${kalem.bolme}` : ""}
@@ -466,7 +551,7 @@ function kalemCikisModalAc(rafId, kalemId) {
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <div class="field"><label>Çıkan / Taşınan Miktar</label><input class="input" type="text" inputmode="decimal" id="cikMiktar" value="${kalem.miktar}" /></div>
-          <div class="field"><label>Palet</label><input class="input" type="number" id="cikPalet" value="${kalem.palet || 0}" /></div>
+          <div class="field"><label>Palet</label><input class="input" type="number" id="cikPalet" value="${grup.length > 1 ? 0 : (kalem.palet || 0)}" /></div>
         </div>
         <div class="field"><label>Not</label><input class="input" id="cikNot" placeholder="Açıklama…" /></div>
         <div class="modal__actions">
@@ -495,6 +580,8 @@ function kalemCikisModalAc(rafId, kalemId) {
     if (tip === "kat_tasima") {
       const yeniKat = parseInt(document.getElementById("yeniKat").value) || kalem.kat || 1;
       const yeniBolme = parseInt(document.getElementById("yeniBolme").value) || kalem.bolme || 1;
+      // Karışık palet fiziksel olarak tek palet: hepsi birlikte yer değiştirir
+      for (const g of grup) if (g.id !== kalemId) await rafKalemiGuncelle(rafId, g.id, { kat: yeniKat, bolme: yeniBolme });
       await rafKalemiGuncelle(rafId, kalemId, { kat: yeniKat, bolme: yeniBolme });
       await rafHareketiKaydet({
         rafId, rafAd: raf?.ad, tip: "kat_degisimi",
@@ -504,6 +591,31 @@ function kalemCikisModalAc(rafId, kalemId) {
         not: `Kat ${kalem.kat}/${kalem.bolme} → Kat ${yeniKat}/${yeniBolme}`
       });
       toast(`Taşındı: Kat ${yeniKat} / Bölme ${yeniBolme}`, "success");
+      kapat();
+      return;
+    }
+
+    // Karışık paleti bütün olarak başka rafa taşı
+    if (tip === "tasima" && grup.length > 1 && document.getElementById("butunPalet")?.checked) {
+      const hedefRafId = document.getElementById("hedefRaf")?.value;
+      const hedefRaf = rafListesi.find(r => r.id === hedefRafId);
+      if (!hedefRaf) { toast("Hedef raf seçin.", "error"); return; }
+      const hKat = parseInt(document.getElementById("hedefKat").value) || 1;
+      const hBolme = parseInt(document.getElementById("hedefBolme").value) || 1;
+      const yeniGrup = "PG" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      for (const g of grup) {
+        const r2 = await rafKalemiEkle(hedefRafId, {
+          ad: g.ad, stokKodu: g.stokKodu || "", cari: g.cari || "", miktar: g.miktar, birim: g.birim,
+          palet: g.palet || 0, kat: hKat, bolme: hBolme, girisTarihi: g.girisTarihi || new Date().toISOString().slice(0, 10),
+          skt: g.skt || "", not: g.not || ""
+        });
+        await rafKalemiGuncelle(hedefRafId, r2.id, { paletGrup: yeniGrup });
+        await rafKalemiSil(rafId, g.id);
+        const h = { stokKodu: g.stokKodu, ad: g.ad, miktar: g.miktar, palet: g.palet || 0, birim: g.birim, yapan: mevcutKullanici.ad || mevcutKullanici.uid };
+        await rafHareketiKaydet({ rafId, rafAd: raf?.ad, tip: "tasima", ...h, not: `Karışık palet → ${hedefRaf.ad}. ${not}` });
+        await rafHareketiKaydet({ rafId: hedefRafId, rafAd: hedefRaf.ad, tip: "giris", ...h, not: `${raf?.ad || ""}dan karışık palet taşındı. ${not}` });
+      }
+      toast(`✅ Karışık palet (${grup.length} ürün) ${hedefRaf.ad} rafına taşındı.`, "success");
       kapat();
       return;
     }
@@ -518,7 +630,11 @@ function kalemCikisModalAc(rafId, kalemId) {
     // Kaynaktan düş
     const kalanMiktar = (kalem.miktar || 0) - cikanMiktar;
     const kalanPalet = (kalem.palet || 0) - cikanPalet;
-    if (kalanMiktar <= 0 && kalanPalet <= 0) {
+    if (kalanMiktar <= 0 && grup.length > 1) {
+      // Karışık paletten bu ürün bitti: palet rafta kalır, palet sayısı diğer ürüne geçer
+      await paletiDevret(rafId, kalem, Math.max(0, kalanPalet));
+      await rafKalemiSil(rafId, kalemId);
+    } else if (kalanMiktar <= 0 && kalanPalet <= 0) {
       await rafKalemiSil(rafId, kalemId);
     } else {
       await rafKalemiGuncelle(rafId, kalemId, { miktar: Math.max(0, kalanMiktar), palet: Math.max(0, kalanPalet) });
