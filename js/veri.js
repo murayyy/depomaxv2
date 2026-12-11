@@ -1131,6 +1131,8 @@ export async function fabrikaSiparisiHazirla(id, { gonderilenler, gonderenAd, no
     const s = snap.data();
     if (["teslim_alindi", "iptal"].includes(s.durum)) throw new Error("Bu sipariş kapanmış, değiştirilemez.");
     if (s.durum === "gonderildi" && !gonder) throw new Error("Sipariş zaten gönderildi.");
+    const md = s.mikroAktarim && s.mikroAktarim.durum;
+    if (["tamam", "isleniyor"].includes(md)) throw new Error(`Bu sevk Mikro'ya nakliye olarak yazıldı (${s.mikroAktarim.evrak || ""}); değiştirilemez. Merkeze bildirin.`);
     const sil = new Set(silinecekler);
     const kalemler = s.kalemler.map((k, i) => ({
       ...k, gonderilen: gonderilenler[i] === undefined || gonderilenler[i] === null ? k.gonderilen : Number(gonderilenler[i]) || 0
@@ -1147,6 +1149,8 @@ export async function fabrikaSiparisiHazirla(id, { gonderilenler, gonderenAd, no
       gonderenAd: gonderenAd || "",
       gonderimNotu: not || "",
       ...(gonder ? { gonderimTarihi: serverTimestamp() } : {}),
+      // Gönderilince Mikro'ya fabrika(102) -> yolda(100) -> merkez(99) nakliye fişi yazılır (sunucu işçisi)
+      ...(gonder ? { mikroAktarim: { durum: "bekliyor", istekTarihi: serverTimestamp(), isteyen: gonderenAd || "" } } : {}),
       guncellemeTarihi: serverTimestamp()
     });
     return { durum: gonder ? "gonderildi" : "hazirlaniyor" };
@@ -1170,7 +1174,11 @@ export async function fabrikaSiparisiTeslimAl(id, { gelenler, teslimAlanAd, not 
       else ozet.fazla++;
       return { ...k, gelen };
     });
+    // Nakliye fişi yazıldıysa Mikro'da teslim alındı yapılsın (yazılmadıysa sunucu yazınca kendisi onaylar)
+    const mikroOnay = s.mikroAktarim && s.mikroAktarim.durum === "tamam"
+      ? { mikroOnay: { durum: "bekliyor", istekTarihi: serverTimestamp(), isteyen: teslimAlanAd || "" } } : {};
     tx.update(ref, {
+      ...mikroOnay,
       kalemler, ozet, durum: "teslim_alindi",
       teslimAlanAd: teslimAlanAd || "", teslimNotu: not || "",
       teslimTarihi: serverTimestamp(), guncellemeTarihi: serverTimestamp()

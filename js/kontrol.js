@@ -1003,10 +1003,11 @@ document.getElementById("sistemeAktarBtn").addEventListener("click", async (e) =
   }
   const kodlar = toplananlar.map((u) => u.kod);
 
-  /* --- Otomatik aktarılabilir mi? Franchise şube ve fabrika siparişi: hayır (CSV) --- */
+  /* --- Otomatik aktarılabilir mi? Franchise şube: hayır (CSV, satış faturası).
+         Fabrika siparişi: evet — depolar arası nakliye 99 -> 100 -> fabrika deposu (102). --- */
   let csvSebebi = "";
   if (MIKRO_OTOMATIK_AKTARIM && !e.shiftKey) {
-    if (siparis.kaynak === "fabrika") csvSebebi = "Fabrika siparişi";
+    if (siparis.kaynak === "fabrika") { /* otomatik */ }
     else if (siparis.subeId) {
       try {
         const { db } = await import("./firebase.js");
@@ -1036,7 +1037,7 @@ document.getElementById("sistemeAktarBtn").addEventListener("click", async (e) =
   /* --- Normal: Mikro'ya otomatik --- */
   const onay = await onayIste({
     baslik: "Mikro'ya Aktar",
-    metin: `${toplananlar.length} ürün Mikro'ya depolar arası NAKLİYE fişi olarak yazılacak (eksikler hariç). Mal yolda görünür, şube "Teslim Aldım" deyince Mikro'da onaylanır. Devam edilsin mi?`,
+    metin: `${toplananlar.length} ürün Mikro'ya depolar arası NAKLİYE fişi olarak yazılacak (eksikler hariç). Mal yolda görünür, ${siparis.kaynak === "fabrika" ? "fabrika (depo 102)" : "şube"} "Teslim Aldım" deyince Mikro'da onaylanır. Devam edilsin mi?`,
     onayMetni: "Mikro'ya Aktar"
   });
   if (!onay) return;

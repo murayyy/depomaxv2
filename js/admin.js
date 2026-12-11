@@ -4,7 +4,7 @@
 import { auth, signOut, sayfaKorumasi } from "./firebase.js";
 import { kullanicilariDinle, kullaniciOlustur, kullaniciRolGuncelle, kullaniciSil } from "./kullanici-yonetimi.js";
 import { katalogDinle, katalogUrunEkle, katalogUrunGuncelle, katalogUrunSil, tumSiparisleriGetir, teslimatDegerlendir, gunlukOzetGetir, alanlariDinle, alanOlustur, alanSil, siparisAlanAta,
-  fabrikaSiparisiOlustur, fabrikaSiparisleriniDinle, fabrikaSiparisiTeslimAl, fabrikaSiparisiIptal } from "./veri.js?v=20261112";
+  fabrikaSiparisiOlustur, fabrikaSiparisleriniDinle, fabrikaSiparisiTeslimAl, fabrikaSiparisiIptal } from "./veri.js?v=20261210";
 import { arayuzHazirla, toast, onayIste, kacisEt, tarihBicimle, ondalikOku, sayiBicimle } from "./utils.js";
 
 arayuzHazirla();
@@ -1166,6 +1166,7 @@ function renderFabrikaSiparisleri() {
           <span>${tarihBicimle(s.olusturmaTarihi)} · ${kacisEt(s.olusturanAd || "")}</span>
         </div>
         ${s.gonderimNotu ? `<div class="u-text-soft" style="font-size:12.5px;margin-top:4px;">🏭 Fabrika notu: ${kacisEt(s.gonderimNotu)}</div>` : ""}
+        ${fsMikroRozeti(s)}
       </div>
       <div class="order-card__actions">
         ${s.durum === "gonderildi" ? `<button class="btn btn-green btn-sm" data-fs-teslim="${s.id}">✅ Teslim Al</button>` : ""}
@@ -1396,4 +1397,19 @@ function fabrikaDetayModalAc(s) {
   const kapat = () => { root.innerHTML = ""; };
   root.querySelector('[data-role="kapat"]').onclick = kapat;
   root.querySelector('[data-role="backdrop"]').onclick = (e) => { if (e.target.dataset.role === "backdrop") kapat(); };
+}
+
+
+/* Fabrika sevkinin Mikro nakliye durumu (102 -> yolda 100 -> 99) */
+function fsMikroRozeti(s) {
+  const a = s.mikroAktarim, o = s.mikroOnay;
+  if (!a) return "";
+  let metin, renk;
+  if (o && o.durum === "tamam") { metin = `Mikro: ${a.evrak || ""} teslim alındı (99)`; renk = "badge-green"; }
+  else if (o && o.durum === "kismi") { metin = `Mikro: ${a.evrak || ""} kısmen; ${(o.bekleyen || []).length} satır yolda (Mikro'dan bakın)`; renk = "badge-amber"; }
+  else if (o && o.durum === "hata") { metin = `⚠ Mikro teslim onayı: ${o.mesaj || ""}`; renk = "badge-red"; }
+  else if (a.durum === "tamam") { metin = `Mikro: nakliye ${a.evrak || ""} yolda`; renk = "badge-blue"; }
+  else if (a.durum === "hata") { metin = `⚠ Mikro'ya yazılamadı: ${a.mesaj || ""}`; renk = "badge-red"; }
+  else { metin = "Mikro'ya yazılıyor…"; renk = "badge-gray"; }
+  return `<div style="margin-top:4px;"><span class="badge ${renk}">${kacisEt(metin)}</span></div>`;
 }
