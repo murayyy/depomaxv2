@@ -293,11 +293,19 @@ function siparisAc(siparis) {
   }
   if (sevkDuzen) {
     notEl.style.background = "#FEF3C7"; notEl.style.color = "#92400E";
-    notEl.innerHTML = "✏ <b>Sevk sonrası düzenleme (admin):</b> Ürün ekleyebilir, miktar değiştirebilirsiniz. Değişiklikler Mikro'ya \"Sisteme Aktar\" ile gider; aktardıktan sonra liste kilitlenir.";
+    const ek = siparis.mikroEk || {};
+    const ekDurum = ek.durum === "bekliyor" || ek.durum === "isleniyor" ? " ⏳ Mikro fişi güncelleniyor…"
+      : ek.durum === "hata" ? ` ⚠ Mikro fişi güncellenemedi: ${kacisEt(ek.mesaj || "")}`
+      : ek.durum === "tamam" ? ` ✓ Mikro fişi güncel${(ek.uyarilar || []).length ? " (" + kacisEt(ek.uyarilar.join(" · ")) + ")" : ""}.` : "";
+    notEl.innerHTML = "✏ <b>Sevk sonrası düzenleme (admin):</b> Ürün ekleyebilir, miktar değiştirebilirsiniz. " +
+      (mikroNakliyeli(siparis)
+        ? "Mikro'daki nakliye fişi de otomatik güncellenir (yoldaki satırlar)." + ekDurum
+        : siparis.sistemeAktarildi ? "Sipariş Mikro'ya CSV ile aktarıldı: değişikliği Mikro'da elle de yapın."
+        : "Değişiklikler Mikro'ya aktarımla gider.") + " Şube teslim alınca liste kilitlenir.";
     notEl.classList.remove("u-hidden");
   } else if (mevcutKullanici?.rol === "admin" && siparis.durum === "sevk_edildi") {
     notEl.style.background = "#F3F4F6"; notEl.style.color = "#374151";
-    notEl.innerHTML = "🔒 Bu sipariş Mikro'ya aktarıldığı (ya da aktarım sırada olduğu) için değiştirilemez. Değişiklik gerekiyorsa önce Mikro'daki fişi geri alın.";
+    notEl.innerHTML = "🔒 Mikro aktarımı şu an sürüyor; bitince düzenleyebilirsiniz.";
     notEl.classList.remove("u-hidden");
   } else notEl.classList.add("u-hidden");
   document.getElementById("tamamlaBtn").classList.toggle("u-hidden", siparis.durum !== "toplandi" && siparis.durum !== "kontrol_ediliyor");
@@ -342,19 +350,28 @@ function geriDon() {
 
 /* Sevke çevrilmiş ama Mikro'ya henüz aktarılmamış siparişte ADMİN ürün ekleyip miktar değiştirebilir.
    Mikro'ya aktarıldıktan sonra (ya da aktarım sıradayken) kilitli kalır: fiş ile liste ayrışmasın. */
+/* Admin, sevk edilmiş ama henüz TESLİM ALINMAMIŞ siparişe ürün ekleyip miktar değiştirebilir.
+   Mikro'ya nakliye olarak aktarıldıysa değişiklik fişe de işlenir (sunucu: mikroEk). */
 function adminSevkDuzenler(s) {
-  if (!s || mevcutKullanici?.rol !== "admin" || s.durum !== "sevk_edildi" || s.sistemeAktarildi) return false;
+  if (!s || mevcutKullanici?.rol !== "admin" || s.durum !== "sevk_edildi") return false;
   const d = s.mikroAktarim && s.mikroAktarim.durum;
   return d !== "bekliyor" && d !== "isleniyor";
 }
+const mikroNakliyeli = (s) => !!s && s.mikroAktarim && s.mikroAktarim.durum === "tamam" && s.mikroAktarim.tip === "nakliye";
 function saltOkunurMu(s) {
   return !!s && ["tamamlandi", "sevk_edildi", "teslim_edildi"].includes(s.durum) && !adminSevkDuzenler(s);
 }
+let csvUyarildi = false;
 function sevkSonrasiIzYaz() {
   if (!aktifSiparis) return;
-  siparisGuncelle(aktifSiparis.id, {
-    sevkSonrasiDuzenleme: { kim: mevcutKullanici.ad || mevcutKullanici.uid, zaman: new Date() }
-  }).catch(() => {});
+  const patch = { sevkSonrasiDuzenleme: { kim: mevcutKullanici.ad || mevcutKullanici.uid, zaman: new Date() } };
+  // Mikro'da nakliye fişi varsa: sunucu fişi Depomax'taki son listeye göre günceller (yoldaki satırlar)
+  if (mikroNakliyeli(aktifSiparis)) patch.mikroEk = { durum: "bekliyor", istekTarihi: new Date(), isteyen: mevcutKullanici.ad || mevcutKullanici.uid };
+  else if (aktifSiparis.sistemeAktarildi && !csvUyarildi) {
+    csvUyarildi = true;
+    toast("Bu sipariş Mikro'ya CSV ile aktarılmıştı: değişikliği Mikro'da da elle yapın.", "info", 7000);
+  }
+  siparisGuncelle(aktifSiparis.id, patch).catch(() => {});
 }
 
 /* ---------------- Ürün listesi render ---------------- */
@@ -552,12 +569,13 @@ function baglaSatirOlaylari(kapsayici, saltOkunur) {
           patch.miktarDuzeltenKullanici = mevcutKullanici.ad || mevcutKullanici.uid;
         }
         toplananMiktarFarkiniUygula(urun, yeniMiktar);
-        if (adminSevkDuzenler(aktifSiparis)) {
+        const sevkSonrasi = adminSevkDuzenler(aktifSiparis);
+        if (sevkSonrasi) {
           patch.sevkSonrasiDegisti = true;
           patch.sevkSonrasiDegistiren = mevcutKullanici.ad || mevcutKullanici.uid;
-          sevkSonrasiIzYaz();
         }
-        urunGuncelle(aktifSiparis.id, uid, patch);
+        // Önce ürün yazılsın, sonra Mikro fişi güncelleme isteği gitsin
+        Promise.resolve(urunGuncelle(aktifSiparis.id, uid, patch)).then(() => { if (sevkSonrasi) sevkSonrasiIzYaz(); });
       }, 400));
     }
     const toplandiCb = satir.querySelector('[data-rol="toplandi"]');
