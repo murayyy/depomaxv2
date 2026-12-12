@@ -52,7 +52,7 @@
   --font-display: 'IBM Plex Sans', 'Inter', system-ui, -apple-system, sans-serif;
   --font-mono: 'IBM Plex Mono', 'SFMono-Regular', Consolas, monospace;
 
-  --logo: url("../assets/tuglubey-logo.png");
+  --logo: url("/tuglubey-logo.png");
 }
 
 * { box-sizing: border-box; }
