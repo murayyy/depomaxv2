@@ -639,3 +639,11 @@ table.data-table tr.row-checked { background: var(--color-blue-bg); }
   .topbar, .toast-stack, .btn { display: none !important; }
   body { background: #fff; padding: 0; }
 }
+
+/* Çok dar ekranlarda (≤420px) ☰ düğmesi alta kaymasın */
+@media (max-width: 420px) {
+  .topbar__mark { width: 56px; height: 34px; }
+  .topbar__user > span:not(.role-chip) { display: none; }
+  .topbar__user { gap: 6px; }
+  .topbar__menu-btn { width: 36px; height: 34px; }
+}
