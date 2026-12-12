@@ -349,9 +349,11 @@ document.getElementById("yeniKullaniciBtn2").addEventListener("click", yeniKulla
    ============================================================================ */
 // Ürün bazında mağaza görünürlüğü: katalog.gorenSubeler = [şube uid, ...]  (boş = tüm mağazalar)
 const katalogSecili = new Set();
+// Görünürlük listesinde şubeler + fabrika (fabrika en üstte)
 function subeKullanicilari() {
-  return kullaniciListesi.filter((k) => k.rol === "sube")
-    .sort((a, b) => (a.subeAdi || a.ad || "").localeCompare(b.subeAdi || b.ad || "", "tr"));
+  return kullaniciListesi.filter((k) => k.rol === "sube" || k.rol === "fabrika")
+    .sort((a, b) => (a.rol === "fabrika" ? 0 : 1) - (b.rol === "fabrika" ? 0 : 1) ||
+      (a.subeAdi || a.ad || "").localeCompare(b.subeAdi || b.ad || "", "tr"));
 }
 function gorunurlukRozeti(u) {
   const l = Array.isArray(u.gorenSubeler) ? u.gorenSubeler : [];
@@ -371,7 +373,7 @@ function gorunurlukSecimHtml(secili) {
       </div>
       <div id="gorunurlukListe" class="${sec.size ? "" : "u-hidden"}" style="max-height:200px;overflow:auto;border:1px solid var(--color-border);border-radius:8px;padding:6px 10px;">
         ${subeler.map((k) => `<label style="display:flex;gap:8px;align-items:center;padding:4px 0;font-size:13px;">
-          <input type="checkbox" data-gorur="${k.uid}" ${sec.has(k.uid) ? "checked" : ""} /> ${kacisEt(k.subeAdi || k.ad || k.uid)}
+          <input type="checkbox" data-gorur="${k.uid}" ${sec.has(k.uid) ? "checked" : ""} /> ${k.rol === "fabrika" ? "🏭 " : ""}${kacisEt(k.subeAdi || k.ad || k.uid)}
           ${k.franchisee ? '<span class="badge badge-gray" style="font-size:10px;">Franchise</span>' : ""}</label>`).join("") || "<div class='u-text-soft'>Şube kullanıcısı yok.</div>"}
       </div>
     </div>`;
@@ -519,7 +521,7 @@ function gorunurlukTopluModal() {
       <h3>🔒 Mağaza Görünürlüğü</h3>
       <p style="font-size:13px;">${urunler.length} ürün seçili: <span class="u-text-soft">${kacisEt(urunler.slice(0, 6).map((u) => u.ad).join(", "))}${urunler.length > 6 ? "…" : ""}</span></p>
       ${gorunurlukSecimHtml(ortak)}
-      <p class="u-text-soft" style="font-size:12px;">Seçilmeyen mağazalar bu ürünleri sipariş ekranında görmez. "Tüm mağazalar" kısıtlamayı kaldırır.</p>
+      <p class="u-text-soft" style="font-size:12px;">Seçilmeyen mağazalar (fabrika dahil) bu ürünleri sipariş ekranında görmez. "Tüm mağazalar" kısıtlamayı kaldırır.</p>
       <div class="modal__actions">
         <button class="btn btn-ghost" data-role="iptal">Vazgeç</button>
         <button class="btn btn-primary" data-role="onay">Kaydet</button>

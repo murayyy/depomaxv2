@@ -50,7 +50,9 @@ document.querySelectorAll("[data-sekme]").forEach((btn) => {
 
 /* ---- Katalog ---- */
 function katalogGuncellendi(liste) {
-  katalogCache = liste.filter(u => u.aktif !== false);
+  // Mağaza görünürlüğü: ürüne liste konduysa fabrika da o listede olmalı (admin her şeyi görür)
+  katalogCache = liste.filter(u => u.aktif !== false &&
+    (mevcutKullanici?.rol === "admin" || !Array.isArray(u.gorenSubeler) || !u.gorenSubeler.length || u.gorenSubeler.includes(mevcutKullanici?.uid)));
   document.getElementById("yukleniyorAlani").classList.add("u-hidden");
   if (!katalogCache.length) {
     document.getElementById("bosKatalog").classList.remove("u-hidden");

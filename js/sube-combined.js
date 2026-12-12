@@ -63,9 +63,11 @@ function reyonRozeti(u) {
 }
 
 function urunGorunurMu(u, kullanici) {
-  if (kullanici?.rol !== "sube") return true;  // admin, fabrika vb. hepsini görür
-  // Ürüne özel mağaza listesi (Yönetim > Katalog > 🔒 Mağaza Görünürlüğü) varsa o geçerli
+  const rol = kullanici?.rol;
+  if (rol !== "sube" && rol !== "fabrika") return true;  // admin vb. hepsini görür
+  // Ürüne özel mağaza listesi (Yönetim > Katalog > 🔒 Mağaza Görünürlüğü) varsa o geçerli — fabrika dahil
   if (Array.isArray(u.gorenSubeler) && u.gorenSubeler.length) return u.gorenSubeler.includes(kullanici.uid);
+  if (rol === "fabrika") return true;           // reyon (ADA) kısıtı fabrikaya uygulanmaz
   const r = kisitliReyonu(u);
   if (!r) return true;
   if (kullanici?.rol !== "sube") return true;  // admin, fabrika vb. hepsini görür
