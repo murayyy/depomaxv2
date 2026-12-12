@@ -19,6 +19,116 @@ export function arayuzHazirla() {
     root.id = "modalRoot";
     document.body.appendChild(root);
   }
+  try { ustBarHazirla(); } catch (e) { console.warn("Üst bar düzenlenemedi:", e); }
+}
+
+/* ---------------- Üst bar: logo, gruplu menü, telefon menüsü ----------------
+   Sayfaların HTML'ine dokunmadan çalışır:
+   - Menüdeki bağlantıların başındaki emojiler kaldırılır (sade, kurumsal görünüm)
+   - 7'den fazla bağlantı varsa Operasyon / Depo / Üretim / Yönetim gruplarına toplanır
+     (sonradan eklenen bağlantılar da otomatik gruplanır)
+   - Telefonda menü "☰" düğmesinin arkasına girer, Çıkış her zaman görünür */
+const MENU_GRUPLARI = [
+  ["Operasyon", ["toplama", "kontrol", "eksikler", "canli", "paletci", "transferler", "kagit", "monitor"]],
+  ["Depo", ["raf", "ikmal", "sayim", "stok-karsilastir", "isi", "ikiz"]],
+  ["Üretim", ["uretim", "fabrika"]],
+  ["Yönetim", ["admin", "performans", "subeler"]]
+];
+const sayfaAdi = (href) => String(href || "").split("/").pop().split(/[?#]/)[0].replace(/\.html$/, "");
+const mevcutSayfa = () => sayfaAdi(location.pathname) || "index";
+
+function emojiTemizle(a) {
+  if (a.dataset.temiz) return;
+  a.dataset.temiz = "1";
+  const n = [...a.childNodes].find((x) => x.nodeType === 3 && x.textContent.trim());
+  if (n) n.textContent = n.textContent.replace(/^[\s\p{Extended_Pictographic}←-⯿️‍]+/u, "");
+  if (sayfaAdi(a.getAttribute("href")) === mevcutSayfa()) a.classList.add("is-active");
+}
+
+function ustBarHazirla() {
+  const bar = document.querySelector(".topbar");
+  const nav = bar && bar.querySelector(".topbar__nav");
+  if (!bar || !nav || bar.dataset.hazir) return;
+  bar.dataset.hazir = "1";
+
+  // Telefon menü düğmesi
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "topbar__menu-btn";
+  btn.setAttribute("aria-label", "Menü");
+  btn.setAttribute("aria-expanded", "false");
+  btn.textContent = "☰";
+  btn.onclick = () => {
+    const acik = bar.classList.toggle("menu-acik");
+    btn.setAttribute("aria-expanded", String(acik));
+    btn.textContent = acik ? "✕" : "☰";
+  };
+  bar.insertBefore(btn, nav);
+
+  let calisiyor = false;
+  const duzenle = () => {
+    if (calisiyor) return;
+    calisiyor = true;
+    try {
+      nav.querySelectorAll("a.topbar__link").forEach(emojiTemizle);
+      const tumu = [...nav.querySelectorAll("a.topbar__link")];
+      if (tumu.length > 7) grupla(nav, tumu);
+    } finally { calisiyor = false; }
+  };
+  duzenle();
+  // Sayfa betikleri sonradan bağlantı ekliyor (Isı Haritası, 3D, Transfer, Sayım…): onları da düzenle
+  new MutationObserver(() => duzenle()).observe(nav, { childList: true, subtree: true });
+
+  // Açık grup menüsünü dışarı tıklayınca / Esc ile kapat
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".nav-grup")) nav.querySelectorAll(".nav-grup.acik").forEach((g) => g.classList.remove("acik"));
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") nav.querySelectorAll(".nav-grup.acik").forEach((g) => g.classList.remove("acik"));
+  });
+  addEventListener("resize", () => nav.querySelectorAll(".nav-grup.acik").forEach((g) => g.classList.remove("acik")));
+}
+
+function grupla(nav, baglantilar) {
+  const grupBul = (a) => {
+    const s = sayfaAdi(a.getAttribute("href"));
+    return (MENU_GRUPLARI.find(([, l]) => l.includes(s)) || ["Diğer"])[0];
+  };
+  const sira = [...MENU_GRUPLARI.map((g) => g[0]), "Diğer"];
+  sira.forEach((ad) => {
+    const uyeler = baglantilar.filter((a) => grupBul(a) === ad);
+    if (!uyeler.length) return;
+    let g = nav.querySelector(`.nav-grup[data-grup="${ad}"]`);
+    if (!g) {
+      g = document.createElement("div");
+      g.className = "nav-grup";
+      g.dataset.grup = ad;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "topbar__link";
+      b.textContent = ad;
+      b.onclick = (e) => {
+        e.stopPropagation();
+        const acik = !g.classList.contains("acik");
+        nav.querySelectorAll(".nav-grup.acik").forEach((x) => x.classList.remove("acik"));
+        if (acik) {
+          g.classList.add("acik");
+          const r = b.getBoundingClientRect(), m = g.querySelector(".nav-menu");
+          m.style.top = `${r.bottom + 6}px`;
+          m.style.left = `${Math.min(r.left, innerWidth - 240)}px`;
+        }
+      };
+      const m = document.createElement("div");
+      m.className = "nav-menu";
+      g.append(b, m);
+      // grupları sırayla diz
+      const sonraki = [...nav.querySelectorAll(".nav-grup")].find((x) => sira.indexOf(x.dataset.grup) > sira.indexOf(ad));
+      nav.insertBefore(g, sonraki || null);
+    }
+    const menu = g.querySelector(".nav-menu");
+    uyeler.forEach((a) => { if (a.parentElement !== menu) menu.appendChild(a); });
+    g.querySelector(":scope > .topbar__link").classList.toggle("is-active", uyeler.some((a) => a.classList.contains("is-active")));
+  });
 }
 
 /* ---------------- Toast bildirimleri ---------------- */
