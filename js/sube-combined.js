@@ -544,6 +544,10 @@ function durumEtiketiGetir(s) {
   return DURUM_BİLGİ[s.durum] || { etiket: s.durum, sinif: "badge-gray" };
 }
 
+// Merkez değerlendirmede "tekrar kontrol" dedi: şube teslimatı yeniden sayar
+const tekrarKontrolMu = (s) => s.durum === "teslim_edildi" && s.merkezdegerlendirmesi === "tekrar_kontrol";
+let tekrarUyarildi = false;
+
 // Franchise şubelere satış faturası kesilir; nakliye teslim onayı (Teslim Aldım) yoktur
 const teslimAlinabilir = s => !franchiseeKullanici && s.durum === "sevk_edildi";
 
@@ -559,6 +563,13 @@ function renderSiparisler(liste) {
     return;
   }
 
+  // Merkezin "tekrar kontrol et" dediği teslimler en üstte
+  const tekrarlar = liste.filter(tekrarKontrolMu);
+  liste = [...tekrarlar, ...liste.filter((s) => !tekrarKontrolMu(s))];
+  if (tekrarlar.length && !tekrarUyarildi) {
+    tekrarUyarildi = true;
+    toast(`🔄 Merkez ${tekrarlar.length} teslimatı tekrar kontrol etmenizi istiyor. "Siparişlerim"de en üstte.`, "info", 8000);
+  }
   kapsayici.innerHTML = liste.map(s => {
     const d = durumEtiketiGetir(s);
     return `<div class="card order-card" data-id="${s.id}">
@@ -570,8 +581,11 @@ function renderSiparisler(liste) {
           ${s.toplamKg ? `<span>${sayiBicimle(s.toplamKg)} KG</span>` : ""}
           <span>${tarihBicimle(s.olusturulmaTarihi)}</span>
         </div>
+        ${tekrarKontrolMu(s) ? `<div style="margin-top:6px;padding:6px 10px;border-radius:6px;background:#FEE2E2;color:#991B1B;font-size:12.5px;">
+          🔄 <b>Merkez bu teslimatı tekrar kontrol etmenizi istiyor.</b>${s.merkezdegerlendirmeNotu ? ` Not: ${kacisEt(s.merkezdegerlendirmeNotu)}` : ""}</div>` : ""}
       </div>
       <div class="order-card__actions">
+        ${tekrarKontrolMu(s) ? `<button class="btn btn-danger btn-sm" data-tekrar="${s.id}">🔄 Tekrar Say</button>` : ""}
         ${s.durum === "beklemede" ? `<button class="btn btn-primary btn-sm" data-duzenle="${s.id}">✏️ Düzenle ve Tekrar Gönder</button>` : ""}
         ${!franchiseeKullanici && DUZENLENEBILIR.includes(s.durum) ? `<button class="btn btn-ghost btn-sm" data-urun-ekle="${s.id}">+ Ürün Ekle</button>` : ""}
         ${teslimAlinabilir(s) ? `<button class="btn btn-green btn-sm" data-teslim="${s.id}">✅ Teslim Aldım</button>` : s.durum === "sevk_edildi" && !franchiseeKullanici ? `<span class="u-text-soft" style="font-size:12px;">Aktarım bekleniyor…</span>` : ""}
@@ -589,6 +603,9 @@ function renderSiparisler(liste) {
   );
   kapsayici.querySelectorAll("[data-teslim]").forEach(btn =>
     btn.addEventListener("click", () => teslimAlModalAc(btn.dataset.teslim))
+  );
+  kapsayici.querySelectorAll("[data-tekrar]").forEach(btn =>
+    btn.addEventListener("click", () => teslimAlModalAc(btn.dataset.tekrar, true))
   );
   kapsayici.querySelectorAll("[data-urun-ekle]").forEach(btn =>
     btn.addEventListener("click", () => urunEkleModalAc(btn.dataset.urunEkle))
@@ -618,12 +635,16 @@ async function detayModalAc(siparis) {
   } catch (err) { document.getElementById("detayIcerik").textContent = "Yüklenemedi."; }
 }
 
-async function teslimAlModalAc(siparisId) {
+async function teslimAlModalAc(siparisId, yeniden = false) {
   const root = document.getElementById("modalRoot");
+  const sipBilgi = siparislerCache.find((x) => x.id === siparisId) || {};
   root.innerHTML = `
     <div class="modal-backdrop" data-role="backdrop">
       <div class="modal" style="max-width:580px;">
-        <h3>✅ Teslimat Onayı</h3>
+        <h3>${yeniden ? "🔄 Teslimatı Tekrar Kontrol" : "✅ Teslimat Onayı"}</h3>
+        ${yeniden ? `<div style="padding:8px 10px;border-radius:6px;background:#FEE2E2;color:#991B1B;font-size:12.5px;margin-bottom:8px;">
+          Merkez bu teslimatı tekrar saymanızı istedi.${sipBilgi.merkezdegerlendirmeNotu ? ` <b>Not:</b> ${kacisEt(sipBilgi.merkezdegerlendirmeNotu)}` : ""}<br>
+          Önceki saydığınız miktarlar yazılı; yeniden sayıp düzeltin.</div>` : ""}
         <p style="font-size:13px;color:var(--color-ink-soft);">Gelen ürünleri işaretleyin.</p>
         <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
           <button class="btn btn-ghost btn-sm" id="tumunuSec">Tümünü İşaretle</button>
@@ -666,6 +687,14 @@ async function teslimAlModalAc(siparisId) {
     .sort((a, b) => (a.kod || "zzz").localeCompare(b.kod || "zzz", "tr"));
 
   let ekstraUrunler = []; // Listede olmayan ürünler
+  // Tekrar kontrol: önceki teslim sayımını getir
+  const onceki = new Map();
+  if (yeniden) {
+    (sipBilgi.teslimatKalemleri || []).forEach((k) => {
+      if (k.urunId) onceki.set(k.urunId, Number(k.gelenMiktar) || 0);
+      else if (k.durum === "fazla") ekstraUrunler.push({ kod: k.kod || "", ad: k.ad, miktar: Number(k.gelenMiktar) || 0, birim: k.birim || "KG" });
+    });
+  }
 
   function ozetiGuncelle() {
     const toplam = gonderilen.length + ekstraUrunler.length;
@@ -676,12 +705,15 @@ async function teslimAlModalAc(siparisId) {
 
   function renderListe() {
     document.getElementById("teslimUrunler").innerHTML = gonderilen.map((u) => {
-      const miktar = u.gercekMiktar ?? u.miktar;
-      return `<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--color-border);">
-        <input type="checkbox" data-uid="${u.id}" data-tip="geldi" style="width:18px;height:18px;flex-shrink:0;cursor:pointer;" />
+      const gonderilenMiktar = u.gercekMiktar ?? u.miktar;
+      const oncekiVar = yeniden && onceki.has(u.id);
+      const miktar = oncekiVar ? onceki.get(u.id) : gonderilenMiktar;
+      const fark = oncekiVar && Math.abs(onceki.get(u.id) - Number(gonderilenMiktar)) > 0.0005;
+      return `<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--color-border);${fark ? "background:#FEF3C7;" : ""}">
+        <input type="checkbox" data-uid="${u.id}" data-tip="geldi" ${oncekiVar && miktar > 0 ? "checked" : ""} style="width:18px;height:18px;flex-shrink:0;cursor:pointer;" />
         <div style="flex:1;">
           <div style="font-weight:600;font-size:13px;">${kacisEt(u.ad)}${u.katalogDisi ? ' <span class="badge badge-amber" style="font-size:10px;">Özel</span>' : ""}</div>
-          <div style="font-size:11.5px;color:var(--color-ink-soft);">${kacisEt(u.kod || "—")}</div>
+          <div style="font-size:11.5px;color:var(--color-ink-soft);">${kacisEt(u.kod || "—")}${fark ? ` · gönderilen ${sayiBicimle(gonderilenMiktar)}, önceki sayım ${sayiBicimle(onceki.get(u.id))}` : ""}</div>
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
           <input type="text" inputmode="decimal" class="input teslim-miktar" data-uid="${u.id}"
@@ -789,11 +821,14 @@ async function teslimAlModalAc(siparisId) {
         siparisMiktari: 0, gelenMiktar: e.miktar, durum: "fazla"
       }))
     ];
-    await teslimatKaydet(siparisId, {
+    const teslimVeri = {
       teslimatKalemleri,
       onaylayanKullanici: mevcutKullanici.ad || mevcutKullanici.uid,
       subeAdi: mevcutKullanici.subeAdi || mevcutKullanici.ad
-    });
+    };
+    // Tekrar kontrolde: teslim güncellenir, merkez değerlendirmesi sıfırlanır (admin yeniden bakar)
+    if (yeniden) await teslimatYenidenOnayla(siparisId, teslimVeri);
+    else await teslimatKaydet(siparisId, teslimVeri);
     // Mikro'ya nakliye fişi yazılmışsa: sunucu, tam gelen satırları Mikro'da "teslim alındı" yapar.
     // (Fiş henüz yazılmadıysa sunucu yazdığı anda teslimi görüp onayı kendisi yapar.)
     const sip = siparislerCache.find((x) => x.id === siparisId);
@@ -805,7 +840,7 @@ async function teslimAlModalAc(siparisId) {
       }
     }
     kapat();
-    toast("✅ Teslimat onaylandı!", "success");
+    toast(yeniden ? "🔄 Tekrar sayım merkeze gönderildi." : "✅ Teslimat onaylandı!", "success");
   };
 }
 
