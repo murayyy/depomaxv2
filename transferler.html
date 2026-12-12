@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Transfer · İade · Firma Teslimleri — Depomax</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg" />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css" />
+<style>
+  .tr-sekmeler { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+  .tr-sekmeler button.is-active { background: var(--color-primary, #0F52BA); color: #fff; border-color: transparent; }
+  .tr-sekmeler .rozet { background: #DC2626; color: #fff; border-radius: 10px; padding: 0 7px; font-size: 11px; margin-left: 4px; }
+  .tr-kart { background: var(--color-surface-1, #fff); border: 1px solid var(--color-border, #e2e8f0); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .tr-kart.bekliyor { border-left: 5px solid #F59E0B; }
+  .tr-ust { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: flex-start; }
+  .tr-baslik { font-weight: 700; font-size: 16px; }
+  .tr-alt { font-size: 12.5px; color: var(--color-ink-soft, #64748b); }
+  .tr-btn { display: flex; gap: 8px; flex-wrap: wrap; }
+  .foto { max-width: 260px; max-height: 260px; border-radius: 8px; border: 1px solid var(--color-border); cursor: zoom-in; }
+  .firma-satir { display: grid; grid-template-columns: 160px 1fr 36px; gap: 6px; margin-bottom: 6px; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="topbar__brand"><span class="topbar__mark">D</span> Depomax</div>
+    <nav class="topbar__nav">
+      <a class="topbar__link" href="admin.html" id="geriLink">← Panel</a>
+      <a class="topbar__link is-active" href="transferler.html">🔁 Transfer · İade · Firma</a>
+    </nav>
+    <div class="topbar__user">
+      <span class="role-chip" id="rolEtiketi">…</span>
+      <span id="kullaniciAdi">…</span>
+      <button class="btn btn-ghost btn-sm" id="cikisBtn">Çıkış</button>
+    </div>
+  </header>
+  <main class="page">
+    <div class="page__header"><div>
+      <div class="page__title">Şube transferleri, iadeler ve firma teslimleri</div>
+      <div class="page__subtitle">Onayladığınız kayıtlar Mikro'ya yazılır: transfer/iade nakliye fişi, firma teslimi alış irsaliyesi.</div>
+    </div></div>
+    <div class="tr-sekmeler">
+      <button class="btn btn-ghost is-active" data-sekme="onay">⏳ Onay bekleyenler <span class="rozet u-hidden" id="onayRozet">0</span></button>
+      <button class="btn btn-ghost" data-sekme="iade">↩️ Merkeze gelen iadeler <span class="rozet u-hidden" id="iadeRozet">0</span></button>
+      <button class="btn btn-ghost" data-sekme="gecmis">📋 Son 60 gün</button>
+      <button class="btn btn-ghost" data-sekme="firmalar" id="firmalarSekme">🏢 Firmalar</button>
+    </div>
+    <section id="blok-onay"></section>
+    <section id="blok-iade" class="u-hidden"></section>
+    <section id="blok-gecmis" class="u-hidden"></section>
+    <section id="blok-firmalar" class="u-hidden">
+      <div class="tr-kart">
+        <h3 style="margin:0 0 6px;">Şubelerin direkt mal aldığı firmalar</h3>
+        <p class="tr-alt" style="margin:0 0 10px;">Cari kodu Mikro'daki ile birebir aynı olmalı (alış irsaliyesi bu cariye yazılır).</p>
+        <div id="firmaListe"></div>
+        <button class="btn btn-ghost btn-sm" id="firmaEkleBtn">+ Firma ekle</button>
+        <div style="display:flex;justify-content:flex-end;"><button class="btn btn-primary" id="firmaKaydetBtn">Kaydet</button></div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="modalRoot"></div>
+<script type="module" src="js/transferler.js?v=20261212"></script>
+</body>
+</html>

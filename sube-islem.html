@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<link rel="manifest" href="/manifest.json" />
+<meta name="theme-color" content="#0F52BA" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Transfer · İade · Firma Teslimi — Depomax</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg" />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css" />
+<style>
+  .si-sekmeler { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+  .si-sekmeler button { min-height: 44px; }
+  .si-sekmeler button.is-active { background: var(--color-primary, #0F52BA); color: #fff; border-color: transparent; }
+  .si-sekmeler .rozet { background: #DC2626; color: #fff; border-radius: 10px; padding: 0 7px; font-size: 11px; margin-left: 4px; }
+  .si-kart { background: var(--color-surface-1, #fff); border: 1px solid var(--color-border, #e2e8f0); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .kalem-satiri { display: grid; grid-template-columns: 120px 1fr 100px 70px 36px; gap: 6px; align-items: end; margin-bottom: 6px; }
+  @media (max-width: 640px) { .kalem-satiri { grid-template-columns: 1fr 1fr; } .kalem-satiri .genis { grid-column: 1 / -1; } }
+  .tur-secim { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .tur-secim label { display: flex; gap: 8px; align-items: center; border: 1.5px solid var(--color-border, #e2e8f0); border-radius: 10px; padding: 10px 14px; cursor: pointer; font-weight: 600; }
+  .tur-secim input:checked + span { color: var(--color-primary, #0F52BA); }
+  .foto-onizleme { max-width: 220px; max-height: 220px; border-radius: 8px; border: 1px solid var(--color-border); margin-top: 6px; }
+  .liste-satir { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--color-border, #e2e8f0); flex-wrap: wrap; }
+  .liste-satir:last-child { border-bottom: 0; }
+  .liste-satir .baslik { font-weight: 700; }
+  .liste-satir .alt { font-size: 12.5px; color: var(--color-ink-soft, #64748b); }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="topbar__brand"><span class="topbar__mark">D</span> Depomax</div>
+    <nav class="topbar__nav">
+      <a class="topbar__link" href="sube.html">🛒 Sipariş</a>
+      <a class="topbar__link is-active" href="sube-islem.html">🔁 Transfer · İade · Firma</a>
+    </nav>
+    <div class="topbar__user">
+      <span class="role-chip" id="rolEtiketi">…</span>
+      <span id="kullaniciAdi">…</span>
+      <button class="btn btn-ghost btn-sm" id="cikisBtn">Çıkış</button>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="page__header"><div>
+      <div class="page__title">Transfer · İade · Firmadan Gelen Mal</div>
+      <div class="page__subtitle">Girdiğiniz her kayıt merkez onayından sonra Mikro'ya işlenir.</div>
+    </div></div>
+
+    <div id="franchiseUyari" class="si-kart u-hidden" style="background:#FEF3C7;">Franchise şubeler transfer, iade ve firma teslimi kaydı yapamaz; merkezle görüşün.</div>
+
+    <div id="icerik">
+      <div class="si-sekmeler">
+        <button class="btn btn-ghost is-active" data-sekme="gonder">🔁 Transfer / İade Gönder</button>
+        <button class="btn btn-ghost" data-sekme="gelen">📥 Gelen Transferler <span class="rozet u-hidden" id="gelenRozet">0</span></button>
+        <button class="btn btn-ghost" data-sekme="firma">📦 Firmadan Mal Geldi</button>
+        <button class="btn btn-ghost" data-sekme="gecmis">📋 Geçmiş</button>
+      </div>
+
+      <!-- Transfer / iade gönder -->
+      <section id="blok-gonder" class="si-kart">
+        <div class="tur-secim">
+          <label><input type="radio" name="tur" value="sube" checked /> <span>🔁 Başka şubeye transfer</span></label>
+          <label><input type="radio" name="tur" value="iade" /> <span>↩️ Merkeze iade</span></label>
+        </div>
+        <div class="field" id="aliciAlan"><label>Alıcı şube</label><select class="select" id="aliciSec"><option value="">— Şube seçin —</option></select></div>
+        <div id="gonderKalemler"></div>
+        <button class="btn btn-ghost btn-sm" type="button" data-kalem-ekle="gonderKalemler">+ Ürün ekle</button>
+        <div class="field" style="margin-top:10px;"><label id="notEtiket">Not</label><input class="input" id="gonderNot" placeholder="İsteğe bağlı" /></div>
+        <div style="display:flex;justify-content:flex-end;"><button class="btn btn-primary" id="gonderBtn">Merkez onayına gönder</button></div>
+        <p class="u-text-soft" style="font-size:12px;margin-top:8px;">Merkez onaylayınca Mikro'da nakliye fişi oluşur, mal yolda görünür. Alıcı "Teslim Aldım" deyince alıcının stoğuna girer.</p>
+      </section>
+
+      <!-- Gelen transferler -->
+      <section id="blok-gelen" class="si-kart u-hidden"><div id="gelenListe"></div></section>
+
+      <!-- Firmadan mal geldi -->
+      <section id="blok-firma" class="si-kart u-hidden">
+        <div style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px;">
+          <div class="field"><label>Firma</label><select class="select" id="firmaSec"><option value="">— Firma seçin —</option></select></div>
+          <div class="field"><label>İrsaliye no</label><input class="input" id="irsNo" /></div>
+          <div class="field"><label>İrsaliye tarihi</label><input class="input" type="date" id="irsTarih" /></div>
+        </div>
+        <div id="firmaKalemler"></div>
+        <button class="btn btn-ghost btn-sm" type="button" data-kalem-ekle="firmaKalemler">+ Ürün ekle</button>
+        <div class="field" style="margin-top:10px;"><label>İrsaliye fotoğrafı</label>
+          <input class="input" type="file" accept="image/*" capture="environment" id="irsFoto" />
+          <img id="fotoOnizleme" class="foto-onizleme u-hidden" alt="İrsaliye" />
+        </div>
+        <div class="field"><label>Not</label><input class="input" id="firmaNot" placeholder="İsteğe bağlı" /></div>
+        <div style="display:flex;justify-content:flex-end;"><button class="btn btn-primary" id="firmaKaydetBtn">Merkez onayına gönder</button></div>
+        <p class="u-text-soft" style="font-size:12px;margin-top:8px;">Merkez kontrol edip onaylayınca Mikro'da bu firmadan şubenize alış irsaliyesi oluşur.</p>
+      </section>
+
+      <!-- Geçmiş -->
+      <section id="blok-gecmis" class="u-hidden">
+        <div class="si-kart"><h3 style="margin:0 0 6px;">Transfer ve iadeler</h3><div id="gecmisTransfer"></div></div>
+        <div class="si-kart"><h3 style="margin:0 0 6px;">Firmadan gelenler</h3><div id="gecmisFirma"></div></div>
+      </section>
+    </div>
+  </main>
+</div>
+<datalist id="katKodList"></datalist>
+<datalist id="katAdList"></datalist>
+<div id="modalRoot"></div>
+<script type="module" src="js/sube-islem.js?v=20261212"></script>
+</body>
+</html>
