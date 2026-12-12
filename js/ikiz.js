@@ -212,7 +212,7 @@ function yerlestir() {
   zeminYuvalari(yerSayisi);
   for (const [i, g] of gozler.entries()) {
     const yr = coz[i] ? sira(coz[i]) : null;
-    const pal = { tip: "goz", kod: g.kod || g.id, ad: g.ad || "", miktar: Number(g.miktar) || 0, birim: g.birim || "", uyari: Number(g.uyariSeviyesi) || 0,
+    const pal = { tip: "goz", gozId: g.id, kod: g.kod || g.id, ad: g.ad || "", miktar: Number(g.miktar) || 0, birim: g.birim || "", uyari: Number(g.uyariSeviyesi) || 0,
       ikmal: !!g.ikmalGerekli, reyon: g.reyon || "", h: 110, fill: 1 };
     const esik = pal.uyari > 0 ? pal.uyari * 4 : Math.max(pal.miktar, 1);
     pal.fill = Math.max(0.06, Math.min(1, pal.miktar / esik));
@@ -478,6 +478,7 @@ const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 function dongu(t) {
   if (fly) { const k = still ? 1 : 0.08; ctl.target.lerp(fly.tgt, k); cam.position.lerp(fly.pos, k); if (cam.position.distanceTo(fly.pos) < 0.05) fly = null; }
   if (ghost.visible) ghost.material.opacity = still ? 0.5 : 0.35 + 0.25 * Math.sin(t / 250);
+  canliKare(t);
   ctl.update(); renderer.render(scene, cam); requestAnimationFrame(dongu);
 }
 requestAnimationFrame(dongu);
@@ -498,6 +499,162 @@ sayfaKorumasi(["depocu", "toplayici", "kontrolor"], (k) => {
     paletlemeler = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
     if (raflar.length || gozler.length) { alanlariKur(); ozet(); }
   }, (err) => console.warn("paletlemeler okunamadı:", err.code || err.message));
+  canliBaslat();
   // raflar ve gözler 5 dakikada bir tazelenir
   setInterval(() => { if (document.visibilityState === "visible") yukle(); }, 5 * 60 * 1000);
 });
+
+
+/* ============================================================================
+   CANLI KATMAN (mevcut sahneye eklenir, hiçbir şeyi değiştirmez)
+   - Toplama gözünden mal düşünce göz yeşil parlar, ikmal edilince mavi parlar; doluluğu anında güncellenir
+   - Toplayıcılar, en son işaretledikleri ürünün gözünde adlarıyla nokta olarak görünür
+   - Ürün "Toplandı" -> yeşil, "Eksik" -> kırmızı parlama
+   - "Canlı olaylar" listesi ve isteğe bağlı otomatik kamera turu
+   ============================================================================ */
+const efektler = [];          // {mesh, bas, sure}
+const toplayicilar = new Map(); // ad -> {grup, hedef, son}
+const olaylar = [];
+const efektGeo = new THREE.BoxGeometry(0.95, 1, 1.15);
+function parla(s, renk, yazi) {
+  if (!s) return;
+  const h = s.pal?.mesh ? new THREE.Box3().setFromObject(s.pal.mesh).getSize(new THREE.Vector3()).y + 0.3 : 1.2;
+  const m = new THREE.Mesh(efektGeo, new THREE.MeshBasicMaterial({ color: renk, transparent: true, opacity: 0.7, depthWrite: false }));
+  m.scale.y = h; m.position.set(s.x, s.y + h / 2, s.z);
+  scene.add(m); efektler.push({ mesh: m, bas: performance.now(), sure: 2200 });
+  if (yazi) olayEkle(yazi);
+}
+function olayEkle(yazi) {
+  olaylar.unshift({ t: new Date(), yazi });
+  olaylar.length = Math.min(olaylar.length, 12);
+  const ul = document.getElementById("canliOlaylar");
+  if (ul) ul.innerHTML = olaylar.map((o) => `<li><span>${esc(o.yazi)}</span><span class="r">${o.t.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}</span></li>`).join("");
+}
+const gozYuvasi = (id) => slots.find((x) => x.pal && x.pal.tip === "goz" && x.pal.gozId === id);
+const kodYuvasi = (kod, ozelReyon) => {
+  const id = ozelReyon ? `${kod}@${ozelReyon}` : kod;
+  return gozYuvasi(id) || slots.find((x) => x.pal && x.pal.tip === "goz" && x.pal.kod === kod)
+    || slots.find((x) => x.pal && x.pal.kod === kod);
+};
+
+function canliKare(t) {
+  const simdi = performance.now();
+  for (let i = efektler.length - 1; i >= 0; i--) {
+    const e = efektler[i], k = (simdi - e.bas) / e.sure;
+    if (k >= 1) { scene.remove(e.mesh); e.mesh.material.dispose(); efektler.splice(i, 1); continue; }
+    e.mesh.material.opacity = 0.7 * (1 - k);
+    const b = 1 + 0.25 * Math.sin(k * Math.PI);
+    e.mesh.scale.x = b; e.mesh.scale.z = b;
+  }
+  toplayicilar.forEach((tp) => {
+    tp.grup.position.lerp(tp.hedef, still ? 1 : 0.06);
+    tp.top.position.y = 2.3 + (still ? 0 : 0.12 * Math.sin(t / 300 + tp.faz));
+    const pasif = Date.now() - tp.son > 15 * 60 * 1000;
+    tp.grup.visible = !pasif;
+  });
+  if (turAcik && !fly && Date.now() - sonDokunma > 20000) {
+    const a = 0.0009, dx = cam.position.x - ctl.target.x, dz = cam.position.z - ctl.target.z;
+    cam.position.x = ctl.target.x + dx * Math.cos(a) - dz * Math.sin(a);
+    cam.position.z = ctl.target.z + dx * Math.sin(a) + dz * Math.cos(a);
+  }
+}
+
+const RENKLER = ["#e11d48", "#7c3aed", "#0891b2", "#ea580c", "#16a34a", "#2563eb", "#c026d3", "#ca8a04"];
+function toplayiciGoster(ad, s, durum) {
+  if (!ad || !s) return;
+  let tp = toplayicilar.get(ad);
+  if (!tp) {
+    const renk = RENKLER[toplayicilar.size % RENKLER.length];
+    const grup = new THREE.Group();
+    const top = new THREE.Mesh(new THREE.SphereGeometry(0.32, 20, 14), new THREE.MeshLambertMaterial({ color: renk, emissive: renk, emissiveIntensity: 0.35 }));
+    const cubuk = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.1, 8), new THREE.MeshBasicMaterial({ color: renk }));
+    cubuk.position.y = 1.05;
+    const L = label(ad, renk, 0.55); L.position.y = 3.05;
+    grup.add(top, cubuk, L); scene.add(grup);
+    tp = { grup, top, hedef: new THREE.Vector3(), son: 0, faz: Math.random() * 6 };
+    tp.grup.position.set(s.x, 0, s.z + (s.r.face || 1) * 1.3);
+    toplayicilar.set(ad, tp);
+  }
+  // nokta, gözün önündeki koridorda durur
+  tp.hedef.set(s.x, 0, s.z + (s.r.face || 1) * 1.3);
+  tp.son = Date.now();
+  durum && (tp.durum = durum);
+}
+
+/* Göz miktarı değişince: dolulukla birlikte paleti yeniden çiz, parlat */
+function gozDegisti(id, d) {
+  const s = gozYuvasi(id);
+  if (!s) return;
+  const p = s.pal, eski = p.miktar, yeni = Number(d.miktar) || 0;
+  if (Math.abs(yeni - eski) < 0.0005 && !!d.ikmalGerekli === p.ikmal) return;
+  p.miktar = yeni; p.ikmal = !!d.ikmalGerekli; p.uyari = Number(d.uyariSeviyesi) || p.uyari;
+  const esik = p.uyari > 0 ? p.uyari * 4 : Math.max(p.miktar, 1);
+  p.fill = Math.max(0.06, Math.min(1, p.miktar / esik));
+  if (p.mesh) { dinamik.remove(p.mesh); hits = hits.filter((h) => h.userData.slot !== s); }
+  paletKur(s); boya();
+  if (sel === s) sec(s);
+  if (yeni < eski) parla(s, 0x22c55e, null);                         // toplandı (kimin olduğunu sipariş dinleyicisi yazar)
+  else if (yeni > eski) parla(s, 0x3b82f6, `İkmal: ${p.ad || p.kod} +${sayi(yeni - eski)} ${p.birim}`);
+}
+
+let turAcik = false, sonDokunma = Date.now();
+function canliBaslat() {
+  // 1) Gözler canlı
+  let ilk = true;
+  onSnapshot(collection(db, "toplamaGozleri"), (snap) => {
+    if (ilk) { ilk = false; return; }          // ilk okuma yukle() ile zaten yapıldı
+    snap.docChanges().forEach((c) => { if (c.type === "modified") gozDegisti(c.doc.id, c.doc.data()); });
+  }, (e) => console.warn("gözler canlı dinlenemedi:", e.code || e.message));
+
+  // 2) Toplanan siparişlerin ürünleri: son işaretlenen ürün -> toplayıcının yeri
+  const dinlenen = new Map();   // siparisId -> {kapat, gorulen:Set}
+  onSnapshot(query(collection(db, "siparisler"), where("durum", "==", "toplaniyor")), (snap) => {
+    const aktif = new Map(snap.docs.map((d) => [d.id, d.data()]));
+    for (const [id, x] of dinlenen) if (!aktif.has(id)) { x.kapat(); dinlenen.delete(id); }
+    aktif.forEach((sip, id) => {
+      if (dinlenen.has(id)) { dinlenen.get(id).sip = sip; return; }
+      const kayit = { sip, gorulen: new Map(), ilk: true };
+      kayit.kapat = onSnapshot(collection(db, "siparisler", id, "urunler"), (us) => {
+        const sube = kayit.sip.subeAdi || String(kayit.sip.ad || "").split(" — ")[0];
+        let enSon = null;
+        us.docs.forEach((d) => {
+          const u = d.data(), durum = u.eksik ? "eksik" : u.toplandi ? "toplandi" : "";
+          const onceki = kayit.gorulen.get(d.id);
+          kayit.gorulen.set(d.id, durum);
+          const zaman = u.guncellemeTarihi?.toMillis?.() || 0;
+          if (durum && (!enSon || zaman > enSon.zaman)) enSon = { u, durum, zaman };
+          if (!kayit.ilk && durum && onceki !== durum) {
+            const s = kodYuvasi(u.kod, u.ozelReyon);
+            const kim = u.toplayanKullanici || kayit.sip.toplayanKullanici || "";
+            parla(s, durum === "eksik" ? 0xef4444 : 0x22c55e,
+              `${kim ? kim + ": " : ""}${u.ad || u.kod} ${durum === "eksik" ? "EKSİK" : "toplandı"} · ${sube}`);
+            if (kim && s) toplayiciGoster(kim, s, sube);
+          }
+        });
+        // açılışta: herkesi en son işaretlediği ürünün yerine koy
+        if (kayit.ilk && enSon) {
+          const kim = enSon.u.toplayanKullanici || kayit.sip.toplayanKullanici;
+          const s = kodYuvasi(enSon.u.kod, enSon.u.ozelReyon);
+          if (kim && s && Date.now() - enSon.zaman < 15 * 60 * 1000) toplayiciGoster(kim, s, sube);
+        }
+        kayit.ilk = false;
+      }, () => {});
+      dinlenen.set(id, kayit);
+    });
+  }, (e) => console.warn("toplanan siparişler dinlenemedi:", e.code || e.message));
+
+  // 3) Otomatik tur (dokunulmazsa 20 sn sonra kamera yavaşça döner)
+  const b = document.createElement("button");
+  b.id = "turBtn"; b.textContent = "▶ Otomatik tur";
+  b.onclick = () => { turAcik = !turAcik; b.textContent = turAcik ? "⏸ Turu durdur" : "▶ Otomatik tur"; b.setAttribute("aria-pressed", turAcik); try { localStorage.setItem("ikizTur", turAcik ? "1" : "0"); } catch {} };
+  document.querySelector(".tools")?.appendChild(b);
+  try { if (localStorage.getItem("ikizTur") === "1") b.click(); } catch {}
+  ["pointerdown", "wheel", "keydown"].forEach((ev) => addEventListener(ev, () => { sonDokunma = Date.now(); }, { passive: true }));
+
+  // 4) Canlı olaylar kartı
+  const kart = document.createElement("div");
+  kart.className = "card";
+  kart.innerHTML = '<h2>Canlı olaylar</h2><ul class="list" id="canliOlaylar"><li><span class="muted">Toplama, eksik ve ikmal olayları burada akar.</span></li></ul>' +
+    '<p class="muted" style="margin:6px 0 0;font-size:12px;"><span style="color:#16a34a">■</span> toplandı · <span style="color:#ef4444">■</span> eksik · <span style="color:#3b82f6">■</span> ikmal · renkli noktalar toplayıcılar</p>';
+  document.getElementById("detail")?.insertAdjacentElement("afterend", kart);
+}
