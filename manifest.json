@@ -1,11 +1,11 @@
 {
-  "name": "Depomax",
+  "name": "Depomax — Tuğlubey",
   "short_name": "Depomax",
-  "description": "Depo ve sevkiyat yönetim sistemi",
+  "description": "Tuğlubey depo ve sevkiyat yönetim sistemi",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#0F52BA",
+  "background_color": "#121212",
+  "theme_color": "#121212",
   "orientation": "portrait-primary",
   "icons": [
     {
