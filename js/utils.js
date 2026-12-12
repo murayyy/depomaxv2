@@ -20,6 +20,8 @@ export function arayuzHazirla() {
     document.body.appendChild(root);
   }
   try { ustBarHazirla(); } catch (e) { console.warn("Üst bar düzenlenemedi:", e); }
+  // Telefon tarayıcı çubuğu rengi: Tuğlubey siyahı (sayfalardaki eski mavi yerine)
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute("content", "#121212"));
 }
 
 /* ---------------- Üst bar: logo, gruplu menü, telefon menüsü ----------------
