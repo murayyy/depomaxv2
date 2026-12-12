@@ -210,14 +210,62 @@ function cikanlariCiz() {
         <span style="font-size:12px;color:var(--color-ink-soft);">${kacisEt(m.birim || "KG")}</span>
       </div>`).join("");
   kutu.querySelectorAll("[data-cikan]").forEach((inp) => inp.addEventListener("input", toplamYaz));
+  // Reçete dışı (o gün eklenen) malzemeler
+  kutu.insertAdjacentHTML("beforeend", `
+    <div id="ekMalzemeKutu" style="margin-top:8px;"></div>
+    <button class="btn btn-ghost btn-sm" type="button" id="ekMalzemeBtn">+ Reçete dışı malzeme ekle</button>`);
+  document.getElementById("ekMalzemeBtn").onclick = () => {
+    ekMalzemeler.push({ kod: "", ad: "", miktar: "", birim: "KG" });
+    ekMalzemeCiz(ekMalzemeler.length - 1);
+  };
+  ekMalzemeCiz();
   toplamYaz();
+}
+
+/* Reçetede olmayan ama bu üretimde kullanılan malzemeler: üretim kaydına, ÜRETİM rafı düşümüne
+   ve Mikro virmanına reçetedekilerle aynı şekilde girer (receteDisi: true işaretiyle). */
+let ekMalzemeler = [];
+function ekMalzemeCiz(odakla) {
+  const kutu = document.getElementById("ekMalzemeKutu");
+  if (!kutu) return;
+  katalogYukle(() => {
+    const secenekler = (katalogListesi || []).map((u) => `<option value="${kacisEt(u.stokKodu || u.kod || u.id)}">${kacisEt(u.ad || "")}</option>`).join("");
+    kutu.innerHTML = (ekMalzemeler.length ? `<div style="font-weight:600;font-size:12.5px;color:#B45309;margin:4px 0 6px;">➕ Reçete dışı malzemeler</div>` : "") +
+      `<datalist id="ekMalzemeList">${secenekler}</datalist>` +
+      ekMalzemeler.map((m, i) => `
+      <div style="display:grid;grid-template-columns:110px 1fr 90px 50px 32px;gap:6px;align-items:center;margin-bottom:6px;">
+        <input class="input" data-ek="${i}" data-f="kod" list="ekMalzemeList" placeholder="Stok kodu" value="${kacisEt(m.kod)}" autocomplete="off" />
+        <input class="input" data-ek="${i}" data-f="ad" placeholder="Malzeme adı" value="${kacisEt(m.ad)}" />
+        <input class="input" data-ek="${i}" data-f="miktar" data-cikan-ek="${i}" inputmode="decimal" placeholder="Miktar" value="${kacisEt(String(m.miktar))}" style="text-align:right;" />
+        <input class="input" data-ek="${i}" data-f="birim" value="${kacisEt(m.birim || "KG")}" />
+        <button class="btn btn-danger btn-sm" type="button" data-eksil="${i}" title="Çıkar">✕</button>
+      </div>`).join("");
+    kutu.querySelectorAll("[data-ek]").forEach((inp) => inp.addEventListener("input", () => {
+      const m = ekMalzemeler[Number(inp.dataset.ek)];
+      m[inp.dataset.f] = inp.value;
+      if (inp.dataset.f === "kod") {
+        const u = katalogBul(inp.value);
+        if (u) {
+          m.ad = u.ad || m.ad; if (u.birim) m.birim = u.birim;
+          const satir = inp.parentElement;
+          satir.querySelector('[data-f="ad"]').value = m.ad;
+          satir.querySelector('[data-f="birim"]').value = m.birim;
+        }
+      }
+      if (inp.dataset.f === "miktar") toplamYaz();
+    }));
+    kutu.querySelectorAll("[data-eksil]").forEach((b) => b.onclick = () => {
+      ekMalzemeler.splice(Number(b.dataset.eksil), 1); ekMalzemeCiz(); toplamYaz();
+    });
+    if (odakla != null) kutu.querySelector(`[data-ek="${odakla}"][data-f="kod"]`)?.focus();
+  });
 }
 
 // Elde edilen miktar = çıkanların toplamı (depocu isterse üzerine yazar)
 let miktarElle = false;
 function toplamYaz() {
   if (miktarElle) return;
-  const toplam = [...document.querySelectorAll("[data-cikan]")].reduce((t, inp) => t + (ondalikOku(inp.value) || 0), 0);
+  const toplam = [...document.querySelectorAll("[data-cikan], [data-cikan-ek]")].reduce((t, inp) => t + (ondalikOku(inp.value) || 0), 0);
   document.getElementById("kokMiktar").value = toplam ? +toplam.toFixed(3) : "";
 }
 document.getElementById("kokMiktar").addEventListener("input", () => { miktarElle = true; });
@@ -237,11 +285,23 @@ document.getElementById("kokKaydetBtn").addEventListener("click", async () => {
     kod: m.kod || "", ad: m.ad, birim: m.birim || "KG",
     miktar: ondalikOku(document.querySelector(`[data-cikan="${i}"]`)?.value || "0") || 0
   })).filter((c) => c.miktar > 0);
+  // Reçete dışı eklenen malzemeler
+  for (const m of ekMalzemeler) {
+    const mk = ondalikOku(String(m.miktar || "")) || 0;
+    if (mk <= 0 && !m.kod && !m.ad) continue;
+    if (mk <= 0) { toast(`Reçete dışı malzeme "${m.ad || m.kod}" için miktar girin.`, "error"); return; }
+    if (!m.ad && !m.kod) { toast("Reçete dışı malzemenin kodunu ya da adını girin.", "error"); return; }
+    const ayni = cikanlar.find((c) => c.kod && c.kod === m.kod.trim());
+    if (ayni) ayni.miktar += mk;   // reçetede zaten varsa miktarına eklenir
+    else cikanlar.push({ kod: m.kod.trim(), ad: m.ad.trim() || (katalogBul(m.kod)?.ad || m.kod), birim: m.birim || "KG", miktar: mk, receteDisi: true });
+  }
   if (!cikanlar.length) { toast("Malzeme miktarlarını giriniz.", "error"); return; }
   const mikroya = !!recete.ciktiKod && cikanlar.every((c) => c.kod);
   if (!mikroya && !(await onayIste({
     baslik: "Stok kodu eksik",
-    metin: "Reçetede stok kodu eksik olduğu için Mikro'ya virman YAZILMAYACAK, sadece Depomax'a kaydedilecek. Devam edilsin mi?",
+    metin: cikanlar.some((c) => c.receteDisi && !c.kod)
+      ? "Reçete dışı eklenen malzemede stok kodu yok; Mikro'ya virman YAZILMAYACAK, sadece Depomax'a kaydedilecek. Devam edilsin mi? (Kodu girerseniz virman da yazılır.)"
+      : "Reçetede stok kodu eksik olduğu için Mikro'ya virman YAZILMAYACAK, sadece Depomax'a kaydedilecek. Devam edilsin mi?",
     onayMetni: "Sadece kaydet"
   }))) return;
   const btn = document.getElementById("kokKaydetBtn");
@@ -275,6 +335,7 @@ document.getElementById("kokKaydetBtn").addEventListener("click", async () => {
     not: document.getElementById("kokNot").value.trim(),
     yapan: mevcutKullanici.ad || mevcutKullanici.uid,
     yardimcilar: [...kokYardimcilar],
+    ...(cikanlar.some((c) => c.receteDisi) ? { receteDisiMalzeme: true } : {}),
     ...(kaynak.ozet.length ? { malzemeKaynaklari: kaynak.ozet } : {})
   });
   } catch (err) {
@@ -305,6 +366,7 @@ document.getElementById("kokKaydetBtn").addEventListener("click", async () => {
   document.getElementById("kokMiktar").value = "";
   document.getElementById("kokMakine").value = "";
   miktarElle = false;
+  ekMalzemeler = [];
   cikanlariCiz();
   document.getElementById("kokPalet").value = "";
   document.getElementById("kokParti").value = "";
@@ -384,7 +446,8 @@ function katalogYukle(cb) {
 }
 function katalogBul(kod) {
   const k = String(kod || "").trim();
-  return (katalogListesi || []).find((x) => String(x.kod || x.id) === k);
+  if (!k) return null;
+  return (katalogListesi || []).find((x) => String(x.stokKodu || "") === k || String(x.kod || x.id) === k);
 }
 
 function receteModalAc(receteId) {
@@ -484,6 +547,10 @@ function mikroRozet(k) {
   return ` <span class="badge badge-amber">⏳ Mikro'ya yazılıyor</span>`;
 }
 
+const receteDisiYazi = (k) => {
+  const e = (k.cikanlar || []).filter((c) => c.receteDisi);
+  return e.length ? `<div style="font-size:11.5px;color:#B45309;font-weight:400;">➕ Reçete dışı: ${e.map((c) => `${kacisEt(c.ad || c.kod)} ${sayiBicimle(c.miktar)} ${kacisEt(c.birim || "")}`).join(", ")}</div>` : "";
+};
 async function gecmisYukle() {
   const tbody = document.getElementById("gecmisTablosu");
   const kartlar = document.getElementById("gecmisKartlar");
@@ -509,7 +576,7 @@ async function gecmisYukle() {
       return `<tr>
         <td style="font-size:12px;">${tarih}</td>
         <td>${tipRozet}${mikro}</td>
-        <td>${kacisEt(urunAd || "—")}</td>
+        <td>${kacisEt(urunAd || "—")}${receteDisiYazi(k)}</td>
         <td>${miktar}</td>
         <td>${k.palet || "—"}</td>
         <td>${kacisEt(k.yapan || "—")}</td>
@@ -531,7 +598,7 @@ async function gecmisYukle() {
         <div class="row-card">
           <div class="row-card__top">
             <div>
-              <div class="row-card__name">${kacisEt(urunAd || "—")}</div>
+              <div class="row-card__name">${kacisEt(urunAd || "—")}${receteDisiYazi(k)}</div>
               <div class="row-card__code">${miktar}</div>
             </div>
             <div>${tipRozet}${mikro}</div>

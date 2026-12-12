@@ -209,8 +209,8 @@ async function yukle() {
     const tumSiparisler = await tumSiparisleriGetir();
     const sinirTarihi = Date.now() - 60 * 24 * 60 * 60 * 1000; // son 60 gün (kota tasarrufu)
     const ilgiliSiparisler = tumSiparisler.filter((s) =>
-      (s.durum === "kontrol_ediliyor" || s.durum === "tamamlandi" ||
-       (s.durum === "teslim_edildi" && s.merkezdegerlendirmesi === "tekrar_kontrol")) &&
+      // Teslim sonrası "tekrar kontrol" için şubeye gönderilenler eksiklere düşmez (şube yeniden sayıyor)
+      (s.durum === "kontrol_ediliyor" || s.durum === "tamamlandi") &&
       (!s.olusturulmaTarihi || s.olusturulmaTarihi.toMillis() >= sinirTarihi)
     );
     mevcutSiparisler = ilgiliSiparisler;
