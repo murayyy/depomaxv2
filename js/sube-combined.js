@@ -31,6 +31,24 @@ async function sayimBaglantisiKur(uid) {
   } catch (e) { console.error("Sayım sayacı:", e); }
 }
 
+/* Transfer / iade / firmadan mal bağlantısı (sube-islem.html) — yolda gelen transfer varsa sayıyla */
+async function transferBaglantisiKur(kullanici) {
+  const nav = document.querySelector(".topbar__nav");
+  if (!nav || document.getElementById("transferLink") || kullanici?.rol !== "sube" || kullanici?.franchisee) return;
+  nav.insertAdjacentHTML("beforeend", '<a class="topbar__link" id="transferLink" href="sube-islem.html">🔁 Transfer · İade · Firma <span id="transferSayac" class="badge badge-red u-hidden" style="font-size:11px;"></span></a>');
+  try {
+    const { db, auth } = await import("./firebase.js");
+    const { collection, query, where, onSnapshot } = await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js");
+    const uid = auth.currentUser?.uid || kullanici.uid;
+    onSnapshot(query(collection(db, "transferler"), where("aliciUid", "==", uid), where("durum", "==", "yolda")), (snap) => {
+      const el = document.getElementById("transferSayac");
+      if (!el) return;
+      el.textContent = snap.size;
+      el.classList.toggle("u-hidden", snap.size === 0);
+    }, () => {});
+  } catch (e) { console.error("Transfer sayacı:", e); }
+}
+
 /* ============================================================
    ORTAK DURUM
    ============================================================ */
@@ -174,7 +192,7 @@ sayfaKorumasi(["sube", "fabrika"], (kullanici) => {
   mevcutKullanici = kullanici;
   franchiseeKullanici = !!kullanici.franchisee;
   document.getElementById("kullaniciAdi").textContent = kullanici.ad || kullanici.uid;
-  if (kullanici.rol === "sube") sayimBaglantisiKur(kullanici.uid);
+  if (kullanici.rol === "sube") { sayimBaglantisiKur(kullanici.uid); transferBaglantisiKur(kullanici); }
   document.getElementById("rolEtiketi").textContent = kullanici.rol;
 
   if (franchiseeKullanici) {

@@ -1215,3 +1215,139 @@ export async function rafKalemHaritasiGetir() {
     (a.skt || "9999").localeCompare(b.skt || "9999") || (a.girisTarihi || "").localeCompare(b.girisTarihi || "")));
   return harita;
 }
+
+/* ============================================================================
+   ŞUBE TRANSFERLERİ ve MERKEZE İADE  (transferler)
+   tip: "sube" (şube -> şube) | "iade" (şube -> MERKEZ)
+   durum: onay_bekliyor -> (admin) yolda | reddedildi -> (alıcı) teslim_alindi ; gönderen onaydan önce iptal edebilir
+   Mikro: admin onaylayınca nakliye fişi (mikroAktarim), teslimde onay (mikroOnay) — sunucu: mikro_transfer.py
+   ============================================================================ */
+const TRANSFERLER = "transferler";
+export const MERKEZ_UID = "MERKEZ";
+
+export function transferOlustur({ tip, gonderen, alici, kalemler, not }) {
+  const temiz = (kalemler || []).map((k) => ({
+    kod: String(k.kod || "").trim(), ad: String(k.ad || "").trim(), birim: k.birim || "KG",
+    miktar: Number(k.miktar) || 0
+  })).filter((k) => k.miktar > 0 && (k.kod || k.ad));
+  if (!temiz.length) throw new Error("En az bir ürün ve miktar girin.");
+  if (temiz.some((k) => !k.kod)) throw new Error("Her ürünün stok kodu olmalı (Mikro'ya yazılabilmesi için).");
+  return addDoc(collection(db, TRANSFERLER), {
+    tip, durum: "onay_bekliyor",
+    gonderenUid: gonderen.uid, gonderenAd: gonderen.ad,
+    aliciUid: tip === "iade" ? MERKEZ_UID : alici.uid, aliciAd: tip === "iade" ? "MERKEZ" : alici.ad,
+    kalemler: temiz, not: not || "", olusturan: gonderen.kullaniciAd || gonderen.ad,
+    olusturmaTarihi: serverTimestamp(), guncellemeTarihi: serverTimestamp()
+  });
+}
+
+/** Şube: gönderdiği + kendisine gelen transferler. uid=null ise (admin) son 60 gün hepsi. */
+export function transferleriDinle(uid, callback) {
+  const kol = collection(db, TRANSFERLER);
+  const hata = (e) => console.error("transferler:", e);
+  if (!uid) {
+    const sinir = new Date(Date.now() - 60 * 864e5);
+    return onSnapshot(query(kol, where("olusturmaTarihi", ">=", sinir)), (s) =>
+      callback(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort(_yeniOnce)), hata);
+  }
+  let a = [], b = [];
+  const ver = () => { const m = new Map(); [...a, ...b].forEach((x) => m.set(x.id, x)); callback([...m.values()].sort(_yeniOnce)); };
+  const u1 = onSnapshot(query(kol, where("gonderenUid", "==", uid)), (s) => { a = s.docs.map((d) => ({ id: d.id, ...d.data() })); ver(); }, hata);
+  const u2 = onSnapshot(query(kol, where("aliciUid", "==", uid)), (s) => { b = s.docs.map((d) => ({ id: d.id, ...d.data() })); ver(); }, hata);
+  return () => { u1(); u2(); };
+}
+const _ms = (v) => v?.toMillis ? v.toMillis() : v ? new Date(v).getTime() : 0;
+const _yeniOnce = (x, y) => _ms(y.olusturmaTarihi) - _ms(x.olusturmaTarihi);
+
+export function transferOnayla(id, onaylayan) {
+  return runTransaction(db, async (tx) => {
+    const ref = doc(db, TRANSFERLER, id);
+    const s = (await tx.get(ref)).data();
+    if (!s || s.durum !== "onay_bekliyor") throw new Error("Bu transfer onay beklemiyor.");
+    tx.update(ref, {
+      durum: "yolda", onaylayan, onayTarihi: serverTimestamp(), guncellemeTarihi: serverTimestamp(),
+      mikroAktarim: { durum: "bekliyor", istekTarihi: serverTimestamp(), isteyen: onaylayan }
+    });
+  });
+}
+export function transferReddet(id, redNotu, reddeden) {
+  return updateDoc(doc(db, TRANSFERLER, id), { durum: "reddedildi", redNotu: redNotu || "", reddeden, guncellemeTarihi: serverTimestamp() });
+}
+export function transferIptal(id) {
+  return runTransaction(db, async (tx) => {
+    const ref = doc(db, TRANSFERLER, id);
+    const s = (await tx.get(ref)).data();
+    if (!s || s.durum !== "onay_bekliyor") throw new Error("Onaylanmış transfer iptal edilemez; merkeze bildirin.");
+    tx.update(ref, { durum: "iptal", guncellemeTarihi: serverTimestamp() });
+  });
+}
+/** gelenler: { index: gelenMiktar } */
+export function transferTeslimAl(id, gelenler, teslimAlan) {
+  return runTransaction(db, async (tx) => {
+    const ref = doc(db, TRANSFERLER, id);
+    const s = (await tx.get(ref)).data();
+    if (!s || s.durum !== "yolda") throw new Error("Bu transfer teslim alınamaz (yolda değil).");
+    const kalemler = (s.kalemler || []).map((k, i) => ({ ...k, gelen: gelenler[i] != null ? Number(gelenler[i]) || 0 : Number(k.miktar) || 0 }));
+    const eksik = kalemler.filter((k) => k.gelen + 0.0005 < k.miktar).length;
+    tx.update(ref, {
+      kalemler, durum: "teslim_alindi", teslimAlan, teslimTarihi: serverTimestamp(), guncellemeTarihi: serverTimestamp(),
+      teslimOzet: { eksik, tamam: kalemler.length - eksik },
+      ...(s.mikroAktarim && s.mikroAktarim.durum === "tamam" ? { mikroOnay: { durum: "bekliyor", istekTarihi: serverTimestamp(), isteyen: teslimAlan } } : {})
+    });
+    return { eksik };
+  });
+}
+
+/* ============================================================================
+   ŞUBEYE FİRMADAN DİREKT GELEN MAL  (firmaTeslimleri)
+   durum: onay_bekliyor -> (admin) onaylandi | reddedildi
+   Admin onaylayınca Mikro'ya ALIŞ İRSALİYESİ (cari = firma, depo = şube) yazılır — sunucu: mikro_firma.py
+   ============================================================================ */
+const FIRMA_TESLIMLERI = "firmaTeslimleri";
+const AYARLAR = "depomaxAyarlar";
+
+export function direktFirmalariDinle(callback) {
+  return onSnapshot(doc(db, AYARLAR, "direktFirmalar"), (s) => callback((s.exists() && s.data().liste) || []),
+    (e) => { console.error("direktFirmalar:", e); callback([]); });
+}
+export function direktFirmalariKaydet(liste) {
+  return setDoc(doc(db, AYARLAR, "direktFirmalar"), { liste, guncellemeTarihi: serverTimestamp() });
+}
+
+export function firmaTeslimiOlustur(veri) {
+  const kalemler = (veri.kalemler || []).map((k) => ({
+    kod: String(k.kod || "").trim(), ad: String(k.ad || "").trim(), birim: k.birim || "KG", miktar: Number(k.miktar) || 0
+  })).filter((k) => k.miktar > 0 && (k.kod || k.ad));
+  if (!kalemler.length) throw new Error("En az bir ürün ve miktar girin.");
+  if (!veri.firmaKod) throw new Error("Firmayı seçin.");
+  return addDoc(collection(db, FIRMA_TESLIMLERI), {
+    ...veri, kalemler, durum: "onay_bekliyor",
+    olusturmaTarihi: serverTimestamp(), guncellemeTarihi: serverTimestamp()
+  });
+}
+export function firmaTeslimleriDinle(subeUid, callback) {
+  const kol = collection(db, FIRMA_TESLIMLERI);
+  const q = subeUid ? query(kol, where("subeUid", "==", subeUid))
+    : query(kol, where("olusturmaTarihi", ">=", new Date(Date.now() - 60 * 864e5)));
+  return onSnapshot(q, (s) => callback(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort(_yeniOnce)),
+    (e) => console.error("firmaTeslimleri:", e));
+}
+/** Admin: (düzeltilmiş) kalemlerle onaylar -> Mikro'ya alış irsaliyesi yazılır */
+export function firmaTeslimiOnayla(id, kalemler, onaylayan) {
+  return runTransaction(db, async (tx) => {
+    const ref = doc(db, FIRMA_TESLIMLERI, id);
+    const s = (await tx.get(ref)).data();
+    if (!s || s.durum !== "onay_bekliyor") throw new Error("Bu teslim onay beklemiyor.");
+    if ((kalemler || []).some((k) => !String(k.kod || "").trim())) throw new Error("Stok kodu olmayan satır var; kodunu girin ya da satırı silin.");
+    tx.update(ref, {
+      kalemler, durum: "onaylandi", onaylayan, onayTarihi: serverTimestamp(), guncellemeTarihi: serverTimestamp(),
+      mikroIrsaliye: { durum: "bekliyor", istekTarihi: serverTimestamp(), isteyen: onaylayan }
+    });
+  });
+}
+export function firmaTeslimiReddet(id, redNotu, reddeden) {
+  return updateDoc(doc(db, FIRMA_TESLIMLERI, id), { durum: "reddedildi", redNotu: redNotu || "", reddeden, guncellemeTarihi: serverTimestamp() });
+}
+export function firmaTeslimiSil(id) {
+  return deleteDoc(doc(db, FIRMA_TESLIMLERI, id));
+}

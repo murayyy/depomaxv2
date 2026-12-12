@@ -27,6 +27,11 @@ arayuzHazirla();
     c.className = "topbar__link"; c.href = "ikiz.html"; c.textContent = "🧊 Depo 3D";
     nav.appendChild(c);
   }
+  if (nav && !nav.querySelector('a[href="transferler.html"]')) {
+    const t = document.createElement("a");
+    t.className = "topbar__link"; t.href = "transferler.html"; t.textContent = "🔁 Transfer · İade · Firma";
+    nav.appendChild(t);
+  }
 })();
 
 // Günlük sayım sayfasına bağlantı
