@@ -36,6 +36,7 @@ async function transferBaglantisiKur(kullanici) {
   const nav = document.querySelector(".topbar__nav");
   if (!nav || document.getElementById("transferLink") || kullanici?.rol !== "sube" || kullanici?.franchisee) return;
   nav.insertAdjacentHTML("beforeend", '<a class="topbar__link" id="transferLink" href="sube-islem.html">🔁 Transfer · İade · Firma <span id="transferSayac" class="badge badge-red u-hidden" style="font-size:11px;"></span></a>');
+  nav.insertAdjacentHTML("beforeend", '<a class="topbar__link" id="faturaTalebiLink" href="fatura-talebi.html">🧾 Fatura Talebi</a>');
   try {
     const { db, auth } = await import("./firebase.js");
     const { collection, query, where, onSnapshot } = await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js");

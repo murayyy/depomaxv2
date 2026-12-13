@@ -31,10 +31,10 @@ export function arayuzHazirla() {
      (sonradan eklenen bağlantılar da otomatik gruplanır)
    - Telefonda menü "☰" düğmesinin arkasına girer, Çıkış her zaman görünür */
 const MENU_GRUPLARI = [
-  ["Operasyon", ["toplama", "kontrol", "eksikler", "canli", "paletci", "transferler", "kagit", "monitor"]],
+  ["Operasyon", ["toplama", "kontrol", "eksikler", "canli", "paletci", "transferler", "kagit", "monitor", "fatura-talebi"]],
   ["Depo", ["raf", "ikmal", "sayim", "stok-karsilastir", "isi", "ikiz"]],
   ["Üretim", ["uretim", "fabrika"]],
-  ["Yönetim", ["admin", "performans", "subeler"]]
+  ["Yönetim", ["admin", "performans", "subeler", "faturalar"]]
 ];
 const sayfaAdi = (href) => String(href || "").split("/").pop().split(/[?#]/)[0].replace(/\.html$/, "");
 const mevcutSayfa = () => sayfaAdi(location.pathname) || "index";
