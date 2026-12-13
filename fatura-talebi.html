@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<link rel="manifest" href="/manifest.json" />
+<meta name="theme-color" content="#121212" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Fatura Talebi — Depomax</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg" />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css" />
+<style>
+  .ft-kart { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius); padding: 16px; margin-bottom: 14px; }
+  .ft-kart h3 { font-size: 15px; margin: 0 0 12px; }
+  .ft-izgara { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .ft-izgara .genis { grid-column: span 2; }
+  .ft-izgara .tam { grid-column: 1 / -1; }
+  @media (max-width: 720px) { .ft-izgara { grid-template-columns: 1fr 1fr; } .ft-izgara .genis { grid-column: 1 / -1; } }
+  .ft-izgara .field { margin: 0; }
+  .vkn-satir { display: flex; gap: 8px; align-items: flex-end; }
+  .vkn-satir .field { flex: 1; margin: 0; }
+  .sorgu-sonuc { margin-top: 10px; padding: 10px 12px; border-radius: var(--radius-sm); font-size: 13.5px; display: none; }
+  .sorgu-sonuc.goster { display: block; }
+  .sorgu-sonuc.bulundu { background: var(--color-green-bg); color: var(--color-green-dark); }
+  .sorgu-sonuc.yok { background: var(--color-amber-bg); color: var(--color-amber-dark); }
+  .sorgu-sonuc.hata { background: var(--color-red-bg); color: var(--color-red-dark); }
+  .ipucu { font-size: 12px; color: var(--color-ink-soft); margin-top: 4px; }
+  .secenek { display: flex; gap: 8px; flex-wrap: wrap; }
+  .secenek label { display: flex; align-items: center; gap: 6px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); padding: 8px 12px; cursor: pointer; font-size: 13.5px; font-weight: 600; background: var(--color-surface); }
+  .secenek input:checked + span { color: var(--color-amber-dark); }
+  .foto-onizleme { max-width: 200px; max-height: 200px; border-radius: 8px; border: 1px solid var(--color-border); margin-top: 6px; }
+  .talep { display: flex; justify-content: space-between; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--color-border); flex-wrap: wrap; }
+  .talep:last-child { border-bottom: 0; }
+  .talep .baslik { font-weight: 700; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .talep .alt { font-size: 12.5px; color: var(--color-ink-soft); margin-top: 3px; }
+  .zorunlu::after { content: " *"; color: var(--color-red); }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="topbar__brand"><span class="topbar__mark">D</span> Depomax</div>
+    <nav class="topbar__nav">
+      <a class="topbar__link" href="sube.html">Sipariş</a>
+      <a class="topbar__link" href="sube-islem.html">Transfer · İade · Firma</a>
+      <a class="topbar__link is-active" href="fatura-talebi.html">Fatura Talebi</a>
+    </nav>
+    <div class="topbar__user">
+      <span class="role-chip" id="rolEtiketi">…</span>
+      <span id="kullaniciAdi">…</span>
+      <button class="btn btn-ghost btn-sm" id="cikisBtn">Çıkış</button>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="page__header"><div>
+      <div class="page__title">Müşteri Fatura Talebi</div>
+      <div class="page__subtitle">Fişle satış yapılan müşteri fatura isterse buradan girin. Merkez faturayı keser, burada "Faturalandı" olarak görürsünüz.</div>
+    </div></div>
+
+    <div id="franchiseUyari" class="ft-kart u-hidden" style="background:var(--color-amber-bg);">Franchise şubelerin müşteri faturaları kendi firmalarından kesilir; bu ekran merkeze bağlı şubeler içindir.</div>
+
+    <div id="icerik">
+      <section class="ft-kart">
+        <h3>1 · Müşteri</h3>
+        <div class="vkn-satir">
+          <div class="field">
+            <label class="zorunlu" for="vkn">Vergi no (10 hane) veya TC kimlik no (11 hane)</label>
+            <input class="input u-mono" id="vkn" inputmode="numeric" maxlength="11" autocomplete="off" placeholder="Örn. 1234567890" />
+          </div>
+          <button class="btn btn-dark" id="sorgulaBtn" type="button">Sorgula</button>
+        </div>
+        <div class="ipucu" id="vknIpucu">Numarayı yazıp Sorgula'ya basın; müşteri merkezde kayıtlıysa bilgileri kendiliğinden gelir.</div>
+        <div class="sorgu-sonuc" id="sorguSonuc"></div>
+
+        <div class="ft-izgara" id="musteriAlanlar" style="margin-top:12px;">
+          <div class="field genis kurumsal"><label class="zorunlu" for="unvan">Firma unvanı</label><input class="input" id="unvan" placeholder="Faturada yazacak tam unvan" /></div>
+          <div class="field kurumsal"><label class="zorunlu" for="vergiDairesi">Vergi dairesi</label><input class="input" id="vergiDairesi" /></div>
+          <div class="field kurumsal"><label>e-Fatura mükellefi mi?</label>
+            <select class="select" id="efatura"><option value="">Bilmiyorum</option><option value="evet">Evet</option><option value="hayir">Hayır</option></select></div>
+          <div class="field bireysel u-hidden"><label class="zorunlu" for="ad">Ad</label><input class="input" id="ad" /></div>
+          <div class="field bireysel u-hidden"><label class="zorunlu" for="soyad">Soyad</label><input class="input" id="soyad" /></div>
+          <div class="field tam"><label class="zorunlu" for="adres">Adres</label><input class="input" id="adres" placeholder="Mahalle, cadde/sokak, no" /></div>
+          <div class="field"><label class="zorunlu" for="il">İl</label><input class="input" id="il" /></div>
+          <div class="field"><label class="zorunlu" for="ilce">İlçe</label><input class="input" id="ilce" /></div>
+          <div class="field"><label for="eposta">E-posta</label><input class="input" id="eposta" type="email" placeholder="Fatura buraya gider" /></div>
+          <div class="field"><label for="telefon">Telefon</label><input class="input" id="telefon" inputmode="tel" /></div>
+        </div>
+      </section>
+
+      <section class="ft-kart">
+        <h3>2 · Satış</h3>
+        <div class="ft-izgara">
+          <div class="field"><label class="zorunlu" for="satisTarihi">Satış tarihi</label><input class="input" type="date" id="satisTarihi" /></div>
+          <div class="field"><label class="zorunlu" for="fisNo">Fiş no</label><input class="input u-mono" id="fisNo" inputmode="numeric" /></div>
+          <div class="field"><label class="zorunlu" for="tutar">Toplam tutar (KDV dahil)</label><input class="input" id="tutar" inputmode="decimal" placeholder="0,00" /></div>
+          <div class="field"><label>Ödeme</label>
+            <div class="secenek">
+              <label><input type="radio" name="odeme" value="nakit" checked /> <span>Nakit</span></label>
+              <label><input type="radio" name="odeme" value="kart" /> <span>Kart</span></label>
+            </div></div>
+          <div class="field genis"><label for="fisFoto">Fiş fotoğrafı</label>
+            <input class="input" type="file" accept="image/*" capture="environment" id="fisFoto" />
+            <img id="fotoOnizleme" class="foto-onizleme u-hidden" alt="Fiş" /></div>
+          <div class="field genis"><label for="not">Not</label><input class="input" id="not" placeholder="İsteğe bağlı" /></div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;margin-top:14px;"><button class="btn btn-primary" id="gonderBtn">Merkeze gönder</button></div>
+      </section>
+
+      <section class="ft-kart">
+        <h3>Taleplerim</h3>
+        <div id="liste"><div class="u-text-soft">Yükleniyor…</div></div>
+      </section>
+    </div>
+  </main>
+</div>
+<div id="modalRoot"></div>
+<script type="module" src="js/fatura-talebi.js?v=20261213"></script>
+</body>
+</html>
