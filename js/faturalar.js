@@ -10,7 +10,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { arayuzHazirla, toast, onayIste, girdiIste, kacisEt } from "./utils.js";
 import {
-  rakam, kimlikTipi, epostaGecerli, durumRozet, musteriAdi, paraYaz, gunYaz, tarihYaz
+  rakam, kimlikTipi, vknGecerli, epostaGecerli, durumRozet, musteriAdi, paraYaz, gunYaz, tarihYaz
 } from "./fatura-ortak.js?v=20261213";
 
 arayuzHazirla();
@@ -124,7 +124,7 @@ function kart(t) {
       ${t.foto ? `<img class="fk-foto" src="${t.foto}" data-foto="${t.id}" alt="Fiş" />` : ""}
     </div>
     <div class="fk-izgara">
-      <div><div class="e">${m.tip === "bireysel" ? "TC kimlik no" : "Vergi no"}</div><span class="u-mono">${kopya(m.vkn)}</span></div>
+      <div><div class="e">${m.tip === "bireysel" ? "TC kimlik no" : "Vergi no"}</div><span class="u-mono">${kopya(m.vkn)}</span>${m.tip !== "bireysel" && m.vkn && !vknGecerli(m.vkn) ? ' <span class="badge badge-amber" title="Vergi no kontrol basamağı tutmuyor; GİB\'den doğrulayın">kontrol edin</span>' : ""}</div>
       ${m.tip !== "bireysel" ? `<div><div class="e">Vergi dairesi</div>${kopya(m.vergiDairesi)}</div>` : ""}
       <div style="grid-column:span 2"><div class="e">Adres</div>${kopya(adres)}</div>
       <div><div class="e">E-posta</div>${kopya(m.eposta)}</div>
@@ -259,7 +259,7 @@ function duzenleModal(t) {
   root.querySelector('[data-role="backdrop"]').onclick = (e) => { if (e.target.dataset.role === "backdrop") kapat(); };
   root.querySelector('[data-role="onay"]').onclick = async (ev) => {
     const vkn = rakam(v("vkn")), tip = kimlikTipi(vkn);
-    if (!tip) { toast("Vergi / TC kimlik no geçersiz.", "error"); return; }
+    if (!tip) { toast("Vergi no 10 hane, TC kimlik no 11 hane (geçerli) olmalı.", "error"); return; }
     if (!epostaGecerli(v("eposta"))) { toast("E-posta hatalı.", "error"); return; }
     const yeni = {
       ...m, tip, vkn, adres: v("adres"), il: v("il"), ilce: v("ilce"), eposta: v("eposta"), telefon: v("telefon"),

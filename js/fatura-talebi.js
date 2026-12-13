@@ -7,7 +7,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { arayuzHazirla, toast, onayIste, kacisEt } from "./utils.js";
 import {
-  rakam, kimlikTipi, epostaGecerli, durumRozet, musteriAdi, paraYaz, paraOku, gunYaz, tarihYaz, fotoKucult
+  rakam, kimlikTipi, vknGecerli, tcknGecerli, epostaGecerli, durumRozet, musteriAdi, paraYaz, paraOku, gunYaz, tarihYaz, fotoKucult
 } from "./fatura-ortak.js?v=20261213";
 
 arayuzHazirla();
@@ -37,8 +37,11 @@ function tipGoster() {
   document.querySelectorAll(".kurumsal").forEach((x) => x.classList.toggle("u-hidden", tip !== "kurumsal"));
   document.querySelectorAll(".bireysel").forEach((x) => x.classList.toggle("u-hidden", tip !== "bireysel"));
   const ip = $("vknIpucu");
-  if (v.length >= 10 && !kimlikTipi(v)) { ip.textContent = v.length === 10 ? "Bu vergi numarası geçersiz, kontrol edin." : "Bu TC kimlik numarası geçersiz, kontrol edin."; ip.style.color = "var(--color-red-dark)"; }
-  else { ip.textContent = v.length === 11 ? "Şahıs (TC kimlik no) — e-Arşiv fatura kesilir." : "Numarayı yazıp Sorgula'ya basın; müşteri merkezde kayıtlıysa bilgileri kendiliğinden gelir."; ip.style.color = ""; }
+  let uyari = "";
+  if (v.length === 10 && !vknGecerli(v)) uyari = "Kontrol basamağı tutmuyor; numarayı bir daha kontrol edin. Doğruysa devam edebilirsiniz.";
+  if (v.length === 11 && !tcknGecerli(v)) uyari = "Bu TC kimlik numarası geçersiz, kontrol edin.";
+  ip.textContent = uyari || (v.length === 11 ? "Şahıs (TC kimlik no) — e-Arşiv fatura kesilir." : "Numarayı yazıp Sorgula'ya basın; müşteri merkezde kayıtlıysa bilgileri kendiliğinden gelir.");
+  ip.style.color = uyari ? "var(--color-red-dark)" : "";
 }
 $("vkn").addEventListener("input", () => {
   $("vkn").value = rakam($("vkn").value).slice(0, 11);
@@ -57,7 +60,7 @@ function sonucYaz(sinif, html = "") {
 $("sorgulaBtn").onclick = () => sorgula();
 async function sorgula() {
   const v = rakam($("vkn").value);
-  if (!kimlikTipi(v)) { toast("Geçerli bir vergi no (10 hane) veya TC kimlik no (11 hane) girin.", "error"); return; }
+  if (!kimlikTipi(v)) { toast("Vergi no 10 hane, TC kimlik no 11 hane olmalı (TC kimlik no geçerli olmalı).", "error"); return; }
   if (sorguIptal) sorguIptal();
   $("sorgulaBtn").disabled = true;
   sonucYaz("yok", '<span class="spinner spinner-dark" style="width:14px;height:14px;vertical-align:-2px;"></span> Merkezde aranıyor…');
@@ -128,7 +131,7 @@ function formuOku() {
     adres: deger("adres"), il: deger("il"), ilce: deger("ilce"), eposta: deger("eposta"), telefon: deger("telefon")
   };
   const hatalar = [];
-  if (!tip) hatalar.push("Vergi / TC kimlik no geçersiz");
+  if (!tip) hatalar.push("Vergi no 10 / TC kimlik no 11 hane");
   if (!kayitli) {   // kayıtlı müşteride merkezde bilgi zaten var; yeni müşteride hepsi gerekli
     if (tip === "kurumsal" && !m.unvan) hatalar.push("Unvan");
     if (tip === "kurumsal" && !m.vergiDairesi) hatalar.push("Vergi dairesi");

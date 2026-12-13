@@ -22,7 +22,9 @@ export function tcknGecerli(v) {
   return d.slice(0, 10).reduce((a, b) => a + b, 0) % 10 === d[10];
 }
 
-export const kimlikTipi = (v) => (vknGecerli(v) ? "kurumsal" : tcknGecerli(v) ? "bireysel" : null);
+// 10 hane her zaman vergi no kabul edilir (kontrol basamağı tutmazsa sadece uyarı verilir);
+// 11 hane TC kimlik no algoritmasından geçmeli.
+export const kimlikTipi = (v) => { v = rakam(v); return v.length === 10 ? "kurumsal" : tcknGecerli(v) ? "bireysel" : null; };
 export const epostaGecerli = (v) => !v || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(v).trim());
 
 export const DURUM = {
