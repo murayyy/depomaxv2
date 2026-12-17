@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<link rel="manifest" href="/manifest.json" />
+<meta name="theme-color" content="#121212" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Bekleyen Ürünler — Depomax</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg" />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  .ozet { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .ozet .kutu { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius); padding: 10px 14px; min-width: 140px; }
+  .ozet .sayi { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .ozet .etiket { font-size: 11.5px; color: var(--color-ink-soft); text-transform: uppercase; letter-spacing: .04em; }
+  .sayi-h { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .yetmez td { background: var(--color-red-bg); }
+  .detay-satir td { background: var(--color-surface-2); font-size: 12.5px; }
+  .detay-satir .sube { display: inline-block; margin: 2px 10px 2px 0; }
+  .ac-kapa { cursor: pointer; }
+  .filtre { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .filtre label { display: flex; gap: 6px; align-items: center; font-size: 13px; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="topbar__brand"><span class="topbar__mark">D</span> Depomax</div>
+    <nav class="topbar__nav">
+      <a class="topbar__link" href="toplama.html">Toplama</a>
+      <a class="topbar__link" href="kontrol.html">Kontrol</a>
+      <a class="topbar__link" href="ikmal.html">İkmal</a>
+      <a class="topbar__link is-active" href="bekleyen.html">Bekleyen Ürünler</a>
+    </nav>
+    <div class="topbar__user">
+      <span class="role-chip" id="rolEtiketi">…</span>
+      <span id="kullaniciAdi">…</span>
+      <button class="btn btn-ghost btn-sm" id="cikisBtn">Çıkış</button>
+    </div>
+  </header>
+  <main class="page" style="max-width:1280px;">
+    <div class="page__header"><div>
+      <div class="page__title">Siparişlerde bekleyen ürünler</div>
+      <div class="page__subtitle">Toplanmayı bekleyen siparişlerde henüz toplanmamış (eksik de denmemiş) miktarlar, ürün ürün. Canlı güncellenir.</div>
+    </div>
+    <button class="btn btn-ghost btn-sm" id="excelBtn">Excel'e aktar</button></div>
+
+    <div class="ozet" id="ozet"></div>
+
+    <div class="toolbar">
+      <div class="filtre">
+        <input class="input search-input" id="ara" placeholder="Ürün, kod, reyon…" />
+        <select class="select" id="reyonFiltre" style="max-width:160px;"><option value="">Tüm reyonlar</option></select>
+        <select class="select" id="sirala" style="max-width:190px;">
+          <option value="reyon">Reyon sırasına göre</option>
+          <option value="miktar">Bekleyen miktara göre</option>
+          <option value="siparis">Sipariş sayısına göre</option>
+        </select>
+        <label><input type="checkbox" id="sadeceYetmez" /> Sadece gözü yetmeyenler</label>
+      </div>
+    </div>
+
+    <div class="table-wrap" style="display:block;">
+      <table class="data-table">
+        <thead><tr>
+          <th>Ürün</th><th>Reyon</th><th class="sayi-h">Bekleyen</th><th>Birim</th>
+          <th class="sayi-h">Sipariş</th><th class="sayi-h">Toplama gözü</th><th class="sayi-h">Göz farkı</th>
+        </tr></thead>
+        <tbody id="govde"><tr><td colspan="7" class="u-text-soft">Yükleniyor…</td></tr></tbody>
+      </table>
+    </div>
+  </main>
+</div>
+<div id="modalRoot"></div>
+<script type="module" src="js/bekleyen.js?v=20261217"></script>
+</body>
+</html>
