@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<link rel="manifest" href="/manifest.json" />
+<meta name="theme-color" content="#121212" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Fabrika Üretim — Depomax</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg" />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  .fu-ust { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .fu-gun { display: flex; gap: 6px; align-items: center; }
+  .fu-gun .input { max-width: 170px; }
+  .fu-islemler { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .fu-islemler .btn { padding: 12px 16px; font-size: 14.5px; }
+  .sayi-h { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .eksi { color: var(--color-red-dark); font-weight: 700; }
+  .grup-satir td { background: var(--color-surface-2); font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--color-amber-dark); }
+  .alt-urun td:first-child { padding-left: 26px; }
+  .sifir { color: var(--color-ink-faint); }
+  .kart { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 12px; }
+  .kart h3 { font-size: 15px; margin: 0 0 10px; }
+  .hareket { display: flex; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--color-border); flex-wrap: wrap; }
+  .hareket:last-child { border-bottom: 0; }
+  .hareket .ust { font-weight: 700; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .hareket .alt { font-size: 12.5px; color: var(--color-ink-soft); margin-top: 3px; }
+  .ozet { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .ozet .kutu { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius); padding: 10px 14px; min-width: 140px; }
+  .ozet .sayi { font-size: 21px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .ozet .etiket { font-size: 11.5px; color: var(--color-ink-soft); text-transform: uppercase; letter-spacing: .04em; }
+  .form-satir { display: grid; grid-template-columns: 1fr 140px 36px; gap: 8px; margin-bottom: 8px; align-items: center; }
+  .cikti-satir { display: grid; grid-template-columns: 1fr 150px; gap: 8px; margin-bottom: 8px; align-items: center; font-size: 14px; }
+  .fire-kutu { padding: 10px 12px; border-radius: 8px; background: var(--color-surface-2); font-size: 13.5px; margin-top: 8px; }
+  .modal.genis { max-width: 620px; }
+  .kilit { background: var(--color-green-bg); color: var(--color-green-dark); padding: 8px 12px; border-radius: 8px; font-size: 13px; }
+  .table-wrap.hep { display: block !important; }
+  @media (max-width: 720px) { .form-satir { grid-template-columns: 1fr 110px 32px; } }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="topbar__brand"><span class="topbar__mark">D</span> Depomax</div>
+    <nav class="topbar__nav" id="topNav">
+      <a class="topbar__link" href="fabrika.html">Fabrika</a>
+      <a class="topbar__link is-active" href="fabrika-uretim.html">Üretim Föyü</a>
+    </nav>
+    <div class="topbar__user">
+      <span class="role-chip" id="rolEtiketi">…</span>
+      <span id="kullaniciAdi">…</span>
+      <button class="btn btn-ghost btn-sm" id="cikisBtn">Çıkış</button>
+    </div>
+  </header>
+
+  <main class="page" style="max-width:1240px;">
+    <div class="page__header"><div>
+      <div class="page__title">Fabrika günlük üretim</div>
+      <div class="page__subtitle">Giriş, kavurma, paketleme ve sevk buradan girilir. Gün başı ve gün sonu stok, fire kendiliğinden hesaplanır.</div>
+    </div></div>
+
+    <div class="toolbar">
+      <div class="toolbar__group">
+        <button class="btn btn-ghost btn-sm is-active" data-sekme="gun">Günlük</button>
+        <button class="btn btn-ghost btn-sm" data-sekme="rapor">Rapor</button>
+        <button class="btn btn-ghost btn-sm" data-sekme="urunler">Ürünler</button>
+        <button class="btn btn-ghost btn-sm" data-sekme="aktar" id="aktarSekme">Geçmiş / Açılış</button>
+      </div>
+    </div>
+
+    <!-- ============ GÜNLÜK ============ -->
+    <section id="s_gun">
+      <div class="fu-ust">
+        <div class="fu-gun">
+          <button class="btn btn-ghost btn-sm" id="oncekiGun">‹</button>
+          <input class="input" type="date" id="gun" />
+          <button class="btn btn-ghost btn-sm" id="sonrakiGun">›</button>
+          <button class="btn btn-ghost btn-sm" id="bugunBtn">Bugün</button>
+        </div>
+        <span id="gunDurum"></span>
+        <span style="flex:1"></span>
+        <button class="btn btn-primary" id="gunKapatBtn">Günü kapat</button>
+      </div>
+      <div class="fu-islemler" id="islemDugmeleri">
+        <button class="btn btn-dark" data-islem="giris">+ Giriş</button>
+        <button class="btn btn-gold" data-islem="uretim">+ Üretim (kavurma)</button>
+        <button class="btn btn-blue" data-islem="paketleme">+ Paketleme</button>
+        <button class="btn btn-green" data-islem="sevk">+ Sevk</button>
+        <button class="btn btn-ghost" data-islem="duzeltme">Sayım düzeltme</button>
+      </div>
+      <div class="ozet" id="gunOzet"></div>
+      <div class="kart" id="gunHareketKart"><h3>Günün işlemleri</h3><div id="gunHareketleri"></div></div>
+      <div class="table-wrap hep">
+        <table class="data-table">
+          <thead><tr>
+            <th>Ürün</th><th class="sayi-h">Gün başı</th><th class="sayi-h">Giriş</th><th class="sayi-h">Üretilen / paketlenen</th>
+            <th class="sayi-h">Kullanılan</th><th class="sayi-h">Sevk</th><th class="sayi-h">Düzeltme</th><th class="sayi-h">Gün sonu</th><th>Birim</th>
+          </tr></thead>
+          <tbody id="stokGovde"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============ RAPOR ============ -->
+    <section id="s_rapor" class="u-hidden">
+      <div class="fu-ust">
+        <input class="input" type="date" id="rBas" style="max-width:170px;" />
+        <span>–</span>
+        <input class="input" type="date" id="rBit" style="max-width:170px;" />
+        <button class="btn btn-ghost btn-sm" data-aralik="hafta">Bu hafta</button>
+        <button class="btn btn-ghost btn-sm" data-aralik="ay">Bu ay</button>
+        <button class="btn btn-ghost btn-sm" data-aralik="gecenay">Geçen ay</button>
+        <span style="flex:1"></span>
+        <button class="btn btn-ghost btn-sm" id="raporExcel">Excel'e aktar</button>
+      </div>
+      <div class="ozet" id="raporOzet"></div>
+      <div class="kart"><h3>Üretim ve fire (çiğ grubuna göre)</h3><div class="table-wrap hep"><table class="data-table"><thead><tr>
+        <th>Grup</th><th class="sayi-h">Kullanılan çiğ</th><th class="sayi-h">Tuz</th><th class="sayi-h">Çıkan mamul</th><th class="sayi-h">Fire</th><th class="sayi-h">Fire %</th><th class="sayi-h">Gün</th>
+      </tr></thead><tbody id="rUretim"></tbody></table></div><div class="ipucu u-text-soft" id="rUretimNot" style="font-size:12px;margin-top:6px;"></div></div>
+      <div class="kart"><h3>Paketleme</h3><div class="table-wrap hep"><table class="data-table"><thead><tr>
+        <th>Paket</th><th class="sayi-h">Adet</th><th class="sayi-h">Kullanılan dökme (kg)</th><th class="sayi-h">Paket karşılığı (kg)</th><th class="sayi-h">Fark (kg)</th>
+      </tr></thead><tbody id="rPaket"></tbody></table></div></div>
+      <div class="kart"><h3>Sevk (nereye ne gitti)</h3><div class="table-wrap hep"><table class="data-table"><thead><tr>
+        <th>Hedef</th><th>Ürün</th><th class="sayi-h">Miktar</th><th>Birim</th>
+      </tr></thead><tbody id="rSevk"></tbody></table></div></div>
+      <div class="kart"><h3>Giriş</h3><div class="table-wrap hep"><table class="data-table"><thead><tr>
+        <th>Ürün</th><th class="sayi-h">Miktar</th><th>Birim</th><th>Tedarikçi</th>
+      </tr></thead><tbody id="rGiris"></tbody></table></div></div>
+    </section>
+
+    <!-- ============ ÜRÜNLER ============ -->
+    <section id="s_urunler" class="u-hidden">
+      <div class="fu-ust">
+        <button class="btn btn-primary btn-sm" id="urunEkleBtn">+ Ürün ekle</button>
+        <button class="btn btn-ghost btn-sm u-hidden" id="varsayilanBtn">Varsayılan ürün listesini yükle</button>
+        <span class="u-text-soft" style="font-size:12.5px;">Paket: bir dökme/mamulden paketlenen ürün (adet + gramaj). Ambalaj: koli gibi sarf malzemesi.</span>
+      </div>
+      <div class="table-wrap hep"><table class="data-table"><thead><tr>
+        <th>Ürün</th><th>Tür</th><th>Birim</th><th>Bağlı olduğu</th><th>Koli</th><th>Mikro kodu</th><th></th>
+      </tr></thead><tbody id="urunGovde"></tbody></table></div>
+    </section>
+
+    <!-- ============ GEÇMİŞ / AÇILIŞ ============ -->
+    <section id="s_aktar" class="u-hidden">
+      <div class="kart">
+        <h3>1 · Eski föyü içe aktar (Drive dosyası, .xlsx)</h3>
+        <p class="u-text-soft" style="font-size:13px;margin:0 0 10px;">"Üretim_Kayıt" sayfası okunur. Ürün adları birleştirilir, aynı gün iki kez kaydedilenlerden günün son kaydı alınır. Raporlarda eski günler bu kayıtlardan gösterilir.</p>
+        <input class="input" type="file" accept=".xlsx" id="gecmisDosya" style="max-width:420px;" />
+        <div id="gecmisOnizleme" style="margin-top:10px;"></div>
+      </div>
+      <div class="kart">
+        <h3>2 · Açılış stoğu</h3>
+        <p class="u-text-soft" style="font-size:13px;margin:0 0 10px;">Depomax'ın sayacağı ilk stok. Eski föyün son günündeki gün sonu stoklarından doldurulur; eksi olanları sayıp düzeltin.</p>
+        <div id="acilisAlan"></div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="modalRoot"></div>
+<script type="module" src="js/fabrika-uretim.js?v=20261217"></script>
+</body>
+</html>
