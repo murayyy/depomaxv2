@@ -789,3 +789,202 @@ function aktarCiz() {
     } catch (e) { toast(e.code || e.message, "error"); }
   };
 }
+
+/* ---------------- TOPLU ÜRÜN EKLEME ---------------- */
+$("topluEkleBtn").onclick = () => {
+  const ciglar = aktifUrunler(["cig"]);
+  const kaynak = [...urunler.values()].filter((x) => ["dokme", "mamul"].includes(x.tur)).sort((a, b) => a.ad.localeCompare(b.ad, "tr"));
+  const { root, kapat } = modal(`<h3>Toplu ürün ekle</h3>
+    <div class="input-row">
+      <div class="field"><label>Tür</label><select class="select" id="tTur">${Object.entries(TURLER).map(([k, t]) => `<option value="${k}" ${k === "paket" ? "selected" : ""}>${t.ad} (${t.birim})</option>`).join("")}</select></div>
+      <div class="field t-paket"><label>Neyden paketlenir</label><select class="select" id="tKaynak">${secenek(kaynak)}</select></div>
+      <div class="field t-mamul"><label>Hangi çiğden</label><select class="select" id="tCig"><option value="">—</option>${secenek(ciglar)}</select></div>
+    </div>
+    <div class="field"><label>Her satıra bir ürün <span class="u-text-soft" id="tIpucu"></span></label>
+      <textarea class="input" id="tMetin" rows="8" style="font-family:var(--font-mono);font-size:13px;"></textarea></div>
+    <div id="tOnizleme"></div>
+    <div class="modal__actions"><button class="btn btn-ghost" data-role="iptal">Vazgeç</button>
+      <button class="btn btn-ghost" id="tKontrol">Önizle</button><button class="btn btn-primary" id="tKaydet" disabled>Ekle</button></div>`);
+  const turGoster = () => {
+    const t = root.querySelector("#tTur").value;
+    root.querySelectorAll(".t-paket").forEach((x) => x.classList.toggle("u-hidden", t !== "paket"));
+    root.querySelectorAll(".t-mamul").forEach((x) => x.classList.toggle("u-hidden", t !== "mamul"));
+    root.querySelector("#tIpucu").textContent = t === "paket"
+      ? "— sadece gramaj (250) ya da Ad ; gramaj ; Mikro kodu"
+      : "— Ad ; Mikro kodu (Excel'den iki sütun yapıştırabilirsiniz)";
+    root.querySelector("#tMetin").placeholder = t === "paket"
+      ? "250\n500\nÇifte Kavrulmuş Lokum 1 kg ; 1000\nGüllü Lokum 250 g ; 250 ; 153.01.0042"
+      : "Fındıklı Lokum\nGüllü Lokum ; 153.01.0040";
+    root.querySelector("#tKaydet").disabled = true;
+  };
+  root.querySelector("#tTur").onchange = turGoster; turGoster();
+  root.querySelector("#tMetin").oninput = () => { root.querySelector("#tKaydet").disabled = true; };
+  root.querySelector("#tKaynak").onchange = () => { root.querySelector("#tKaydet").disabled = true; };
+  let hazirlar = [];
+  const coz = () => {
+    const tur = root.querySelector("#tTur").value, kaynakId = root.querySelector("#tKaynak").value, cigId = root.querySelector("#tCig").value;
+    const kay = urunler.get(kaynakId);
+    const gorulen = new Set();
+    return root.querySelector("#tMetin").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).map((satir) => {
+      const p = satir.split(/\s*[;\t|]\s*/).map((x) => x.trim());
+      let ad = p[0], gram = 0, kod = "";
+      if (tur === "paket") {
+        const sadeGram = ad.match(/^(\d+(?:[.,]\d+)?)\s*(g|gr|gram)?$/i);
+        if (sadeGram && kay) { gram = sayi(sadeGram[1]); ad = `${kay.ad} ${sayiBicimle(gram)} g`; kod = p[1] || ""; }
+        else { gram = sayi(p[1]); kod = p[2] || ""; if (!gram) { const m = ad.match(/(\d+(?:[.,]\d+)?)\s*(kg|g|gr)\b/i); if (m) gram = sayi(m[1]) * (/kg/i.test(m[2]) ? 1000 : 1); } }
+      } else kod = p[1] || "";
+      ad = ad.replace(/\s+/g, " ");
+      let hata = "";
+      if (!ad) hata = "ad boş";
+      else if ([...urunler.values()].some((x) => norm(x.ad) === norm(ad))) hata = "zaten var";
+      else if (gorulen.has(norm(ad))) hata = "listede iki kez";
+      else if (tur === "paket" && !kay) hata = "kaynak seçin";
+      else if (tur === "paket" && !(gram > 0)) hata = "gramaj yok";
+      gorulen.add(norm(ad));
+      return { ad, tur, kod, gram, kaynakId: tur === "paket" ? kaynakId : "", cigId: tur === "mamul" ? cigId : "", hata };
+    });
+  };
+  root.querySelector("#tKontrol").onclick = () => {
+    hazirlar = coz();
+    const iyi = hazirlar.filter((x) => !x.hata).length;
+    root.querySelector("#tOnizleme").innerHTML = hazirlar.length ? `<div class="table-wrap hep" style="max-height:260px;overflow:auto;"><table class="data-table"><thead><tr><th>Ad</th><th>${hazirlar[0].tur === "paket" ? "Gramaj" : ""}</th><th>Mikro kodu</th><th></th></tr></thead><tbody>
+      ${hazirlar.map((x) => `<tr><td>${kacisEt(x.ad)}</td><td>${x.tur === "paket" ? sayiBicimle(x.gram) + " g" : ""}</td><td class="cell-code">${kacisEt(x.kod)}</td>
+        <td>${x.hata ? `<span class="badge badge-red">${x.hata}</span>` : '<span class="badge badge-green">eklenecek</span>'}</td></tr>`).join("")}</tbody></table></div>
+      <div class="u-text-soft" style="font-size:12.5px;margin-top:6px;">${iyi} ürün eklenecek${hazirlar.length - iyi ? `, ${hazirlar.length - iyi} satır atlanacak` : ""}.</div>` : '<div class="u-text-soft">Satır yok.</div>';
+    root.querySelector("#tKaydet").disabled = !iyi;
+  };
+  root.querySelector("#tKaydet").onclick = async (ev) => {
+    const ekle = hazirlar.filter((x) => !x.hata);
+    if (!ekle.length) return;
+    ev.target.disabled = true;
+    try {
+      const kardes = [...urunler.values()].filter((x) => x.tur === ekle[0].tur && (ekle[0].kaynakId ? x.kaynakId === ekle[0].kaynakId : true));
+      let sira = Math.max(0, ...kardes.map((x) => Number(x.sira) || 0).filter((n) => n < 900));
+      const b = writeBatch(db);
+      ekle.forEach((x) => {
+        b.set(doc(db, K_URUN, slug(x.ad) || ("u-" + Date.now() + Math.random())), {
+          ad: x.ad, tur: x.tur, birim: TURLER[x.tur].birim, stokKodu: x.kod, sira: (sira += 1), aktif: true,
+          cigId: x.cigId, koliId: "", koliKg: 0, koliOtomatik: false, kaynakId: x.kaynakId, gramaj: x.tur === "paket" ? yuv(x.gram / 1000) : 0,
+          olusturma: serverTimestamp()
+        });
+      });
+      await b.commit();
+      kapat(); toast(`✅ ${ekle.length} ürün eklendi.`, "success");
+    } catch (e) { ev.target.disabled = false; toast(e.code || e.message, "error"); }
+  };
+};
+
+/* ---------------- GÜNLÜK FÖY ÇIKTISI (yazdır / resim) ---------------- */
+function gunHesap(gun) {
+  const bas = stokOnce(gun);
+  const gunH = hareketler.filter((h) => h.gun === gun).sort((a, b) => (a.olusturma?.toMillis?.() || 0) - (b.olusturma?.toMillis?.() || 0));
+  const kol = new Map();
+  const k = (id) => { if (!kol.has(id)) kol.set(id, { giris: 0, uretilen: 0, kullanilan: 0, sevk: 0, duzeltme: 0 }); return kol.get(id); };
+  for (const h of gunH) for (const s of h.satirlar || []) {
+    const m = Number(s.miktar) || 0, x = k(s.urunId);
+    if (h.tip === "giris" || h.tip === "acilis") x.giris += m;
+    else if (h.tip === "sevk") x.sevk -= m;
+    else if (h.tip === "duzeltme") x.duzeltme += m;
+    else if (m > 0) x.uretilen += m; else x.kullanilan -= m;
+  }
+  const ur = gunH.filter((h) => h.tip === "uretim");
+  const girdi = ur.reduce((t, h) => t + (h.ozet?.kullanilan || 0) + (h.ozet?.tuz || 0), 0), cikan = ur.reduce((t, h) => t + (h.ozet?.cikan || 0), 0);
+  const pk = gunH.filter((h) => h.tip === "paketleme").reduce((t, h) => t + (h.ozet?.adet || 0), 0);
+  const sv = gunH.filter((h) => h.tip === "sevk").reduce((t, h) => t + (h.satirlar || []).reduce((a, s) => a - kgKarsiligi(urunler.get(s.urunId), Number(s.miktar) || 0), 0), 0);
+  return { bas, gunH, kol, girdi, cikan, fire: yuv(girdi - cikan), pk, sv };
+}
+
+function ciktiCiz() {
+  const gun = $("gun").value || bugun(), d = gunHesap(gun), g = gunler.get(gun);
+  const ad = (id) => kacisEt(urunler.get(id)?.ad || "(silinmiş)");
+  const saat = (h) => { const t = h.olusturma?.toDate?.(); return t ? t.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : ""; };
+  const n = (v) => (Math.abs(v) < 0.0005 ? "" : `<span class="${v < 0 ? "eksi" : ""}">${sayiBicimle(v)}</span>`);
+  const sorumlu = [...new Set(d.gunH.map((h) => h.olusturan).filter(Boolean))].join(", ") || (ben.ad || "");
+
+  const islemSatir = (h) => {
+    const sat = h.satirlar || [];
+    let detay = "", miktar = "", fire = "";
+    if (h.tip === "uretim") {
+      const o = h.ozet || {};
+      detay = `${ad(o.cigId)} → ${sat.filter((s) => s.rol === "cikti").map((s) => `${ad(s.urunId)} <b>${sayiBicimle(s.miktar)} kg</b>`).join(", ")}`
+        + (o.tuz ? `<br><small>Tuz ${sayiBicimle(o.tuz)} kg</small>` : "")
+        + sat.filter((s) => s.rol === "ambalaj").map((s) => `<br><small>${ad(s.urunId)}: ${sayiBicimle(-s.miktar)} adet</small>`).join("");
+      miktar = `${sayiBicimle(o.kullanilan)} kg`;
+      fire = `${sayiBicimle(o.fire)} kg<br><small>%${sayiBicimle(o.firePct)}</small>`;
+    } else if (h.tip === "paketleme") {
+      const o = h.ozet || {};
+      detay = `${ad(o.kaynakId)} → ${sat.filter((s) => s.rol === "cikti").map((s) => `${ad(s.urunId)} <b>${sayiBicimle(s.miktar)} adet</b>`).join(", ")}`
+        + sat.filter((s) => s.rol === "ambalaj").map((s) => `<br><small>${ad(s.urunId)}: ${sayiBicimle(-s.miktar)} adet</small>`).join("");
+      miktar = `${sayiBicimle(o.kullanilan)} kg`;
+      fire = o.fark ? `${sayiBicimle(o.fark)} kg` : "";
+    } else {
+      detay = sat.map((s) => `${ad(s.urunId)} <b>${sayiBicimle(Math.abs(s.miktar))} ${birimOf(urunler.get(s.urunId))}</b>${h.tip === "duzeltme" ? (s.miktar > 0 ? " (fazla)" : " (eksik)") : ""}`).join("<br>");
+    }
+    const ek = [h.hedef ? "→ " + kacisEt(h.hedef) : "", h.tedarikci ? kacisEt(h.tedarikci) : "", h.aciklama ? kacisEt(h.aciklama) : ""].filter(Boolean).join(" · ");
+    return `<tr><td>${saat(h)}</td><td><span class="cf-rozet ${h.tip}">${TIP_AD[h.tip]}</span></td><td>${detay}${ek ? `<br><small style="color:#666">${ek}</small>` : ""}</td>
+      <td class="s">${miktar}</td><td class="s">${fire}</td></tr>`;
+  };
+
+  let stokHtml = "";
+  if ($("ciktiStok").checked) {
+    const hepsi = $("ciktiSifir").checked;
+    let bekleyenBaslik = "";
+    const satirlar = siraliUrunler().map((r) => {
+      if (r.baslik) { bekleyenBaslik = `<tr class="grp"><td colspan="8">${kacisEt(r.baslik)}</td></tr>`; return ""; }
+      const u = r.u, x = d.kol.get(u.id) || { giris: 0, uretilen: 0, kullanilan: 0, sevk: 0, duzeltme: 0 };
+      const b = d.bas.get(u.id) || 0, son = yuv(b + x.giris + x.uretilen - x.kullanilan - x.sevk + x.duzeltme);
+      const hareketli = d.kol.has(u.id);
+      if (!hepsi && !hareketli && !b && !son) return "";
+      if (!hepsi && !hareketli && u.aktif === false) return "";
+      const bb = bekleyenBaslik; bekleyenBaslik = "";
+      return bb + `<tr><td>${r.seviye ? "→ " : ""}${u.tur === "cig" ? "<b>" + kacisEt(u.ad) + "</b>" : kacisEt(u.ad)}</td><td class="s">${n(b)}</td><td class="s">${n(x.giris)}</td>
+        <td class="s">${n(x.uretilen)}</td><td class="s">${n(x.kullanilan)}</td><td class="s">${n(x.sevk)}</td><td class="s">${n(x.duzeltme)}</td>
+        <td class="s"><b>${n(son) || "0"}</b> <small>${birimOf(u)}</small></td></tr>`;
+    }).join("");
+    stokHtml = `<div class="cf-h2">Stok durumu</div>
+      <table class="cf-tablo"><thead><tr><th>Ürün</th><th class="s">Gün başı</th><th class="s">Giriş</th><th class="s">Üretilen</th><th class="s">Kullanılan</th><th class="s">Sevk</th><th class="s">Düzeltme</th><th class="s">Gün sonu</th></tr></thead>
+      <tbody>${satirlar}</tbody></table>`;
+  }
+
+  $("ciktiSayfa").innerHTML = `
+    <div class="cf-ust">
+      <div class="cf-logo"></div>
+      <div class="cf-baslik"><h1>FABRİKA GÜNLÜK ÜRETİM FÖYÜ</h1><div>Sorumlu: ${kacisEt(sorumlu)}</div></div>
+      <div class="cf-tarih"><b>${gunYaz(gun)}</b>${g?.kapali ? `Gün kapatıldı · ${kacisEt(g.kapatan || "")}` : "Gün açık"}</div>
+    </div>
+    <div class="cf-ozet">
+      <div><b>${sayiBicimle(d.cikan)} kg</b><span>Kavrulan mamul</span></div>
+      <div><b>${sayiBicimle(d.fire)} kg</b><span>Fire${d.girdi ? " · %" + sayiBicimle(d.fire / d.girdi * 100) : ""}</span></div>
+      <div><b>${sayiBicimle(d.pk)}</b><span>Paketlenen (adet)</span></div>
+      <div><b>${sayiBicimle(d.sv)} kg</b><span>Sevk edilen</span></div>
+    </div>
+    <div class="cf-h2">Yapılan işlemler</div>
+    ${d.gunH.length ? `<table class="cf-tablo"><thead><tr><th style="width:46px">Saat</th><th style="width:92px">İşlem</th><th>Ayrıntı</th><th class="s" style="width:80px">Kullanılan</th><th class="s" style="width:70px">Fire</th></tr></thead>
+      <tbody>${d.gunH.map(islemSatir).join("")}</tbody></table>` : '<div style="font-size:12.5px;color:#666">Bu gün için işlem yok.</div>'}
+    ${stokHtml}
+    <div class="cf-imza"><div>Hazırlayan</div><div>Kontrol eden</div></div>
+    <div class="cf-alt"><span>Tuğlubey · Depomax</span><span>Çıktı: ${new Date().toLocaleString("tr-TR")}</span></div>`;
+}
+
+$("ciktiBtn").onclick = () => { ciktiCiz(); $("cikti").classList.remove("u-hidden"); document.body.style.overflow = "hidden"; };
+$("ciktiKapat").onclick = () => { $("cikti").classList.add("u-hidden"); document.body.style.overflow = ""; };
+$("ciktiStok").onchange = ciktiCiz; $("ciktiSifir").onchange = ciktiCiz;
+$("ciktiYazdir").onclick = () => window.print();
+$("ciktiPng").onclick = async (ev) => {
+  ev.target.disabled = true;
+  try {
+    if (!window.html2canvas) {
+      await new Promise((ok, red) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"; s.onload = ok; s.onerror = red; document.head.appendChild(s); });
+    }
+    const el = $("ciktiSayfa");
+    const eski = el.style.cssText;
+    el.style.width = "794px"; el.style.maxWidth = "none"; el.style.boxShadow = "none";
+    const canvas = await window.html2canvas(el, { scale: 2, backgroundColor: "#ffffff", useCORS: true });
+    el.style.cssText = eski;
+    const a = document.createElement("a");
+    a.download = `fabrika-foy-${$("gun").value || bugun()}.png`;
+    a.href = canvas.toDataURL("image/png");
+    a.click();
+  } catch (e) { toast("Resim oluşturulamadı: " + (e?.message || e), "error"); }
+  finally { ev.target.disabled = false; }
+};
