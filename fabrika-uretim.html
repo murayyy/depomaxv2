@@ -37,6 +37,45 @@
   .modal.genis { max-width: 620px; }
   .kilit { background: var(--color-green-bg); color: var(--color-green-dark); padding: 8px 12px; border-radius: 8px; font-size: 13px; }
   .table-wrap.hep { display: block !important; }
+  /* ---- Günlük föy çıktısı ---- */
+  #cikti { position: fixed; inset: 0; z-index: 300; background: #6b6b6b; overflow: auto; padding: 0 0 40px; }
+  .cikti-arac { position: sticky; top: 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 16px; background: var(--color-graphite); z-index: 2; }
+  .cikti-sec { color: #fff; font-size: 13px; display: flex; gap: 6px; align-items: center; }
+  #ciktiSayfa { width: 794px; max-width: calc(100% - 24px); margin: 18px auto 0; background: #fff; color: #111; padding: 30px 34px; box-shadow: 0 10px 30px rgba(0,0,0,.35); font-family: var(--font-display); }
+  .cf-ust { display: flex; align-items: center; gap: 18px; border-bottom: 3px solid #B18D1C; padding-bottom: 12px; }
+  .cf-logo { width: 120px; height: 72px; background: #121212 url("/tuglubey-logo.png") center / 86% no-repeat; border-radius: 6px; flex-shrink: 0; }
+  .cf-baslik { flex: 1; }
+  .cf-baslik h1 { font-size: 20px; margin: 0; letter-spacing: .02em; }
+  .cf-baslik div { font-size: 12.5px; color: #555; margin-top: 3px; }
+  .cf-tarih { text-align: right; font-size: 13px; }
+  .cf-tarih b { font-size: 20px; display: block; }
+  .cf-ozet { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0; }
+  .cf-ozet div { border: 1px solid #ddd; border-radius: 6px; padding: 8px 10px; }
+  .cf-ozet b { font-size: 17px; display: block; }
+  .cf-ozet span { font-size: 10.5px; color: #666; text-transform: uppercase; letter-spacing: .04em; }
+  .cf-h2 { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: #8F6E12; margin: 16px 0 6px; }
+  .cf-tablo { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .cf-tablo th { background: #121212; color: #fff; text-align: left; padding: 6px 7px; font-weight: 600; font-size: 11px; }
+  .cf-tablo td { border-bottom: 1px solid #e3e3e3; padding: 5px 7px; vertical-align: top; }
+  .cf-tablo tr:nth-child(even) td { background: #faf8f3; }
+  .cf-tablo .s { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cf-tablo .grp td { background: #F7EFD8 !important; font-weight: 700; font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: #8F6E12; }
+  .cf-tablo .eksi { color: #b3261e; font-weight: 700; }
+  .cf-rozet { display: inline-block; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 4px; background: #eee; }
+  .cf-rozet.uretim { background: #F7EFD8; color: #8F6E12; } .cf-rozet.paketleme { background: #E5EEF2; color: #2C5269; }
+  .cf-rozet.sevk { background: #E3F2E8; color: #225C39; } .cf-rozet.duzeltme { background: #FBE7E2; color: #973222; }
+  .cf-imza { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; margin-top: 28px; font-size: 12px; }
+  .cf-imza div { border-top: 1px solid #999; padding-top: 6px; }
+  .cf-alt { margin-top: 14px; font-size: 10.5px; color: #888; display: flex; justify-content: space-between; }
+  @media print {
+    @page { size: A4; margin: 10mm; }
+    body > *:not(#cikti) { display: none !important; }
+    #cikti { position: static; background: #fff; padding: 0; overflow: visible; }
+    .cikti-arac { display: none !important; }
+    #ciktiSayfa { width: auto; max-width: none; margin: 0; padding: 0; box-shadow: none; }
+    .cf-tablo tr { break-inside: avoid; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
   @media (max-width: 720px) { .form-satir { grid-template-columns: 1fr 110px 32px; } }
 </style>
 </head>
@@ -81,6 +120,7 @@
         </div>
         <span id="gunDurum"></span>
         <span style="flex:1"></span>
+        <button class="btn btn-ghost" id="ciktiBtn">🖨 Günün föyü</button>
         <button class="btn btn-primary" id="gunKapatBtn">Günü kapat</button>
       </div>
       <div class="fu-islemler" id="islemDugmeleri">
@@ -134,6 +174,7 @@
     <section id="s_urunler" class="u-hidden">
       <div class="fu-ust">
         <button class="btn btn-primary btn-sm" id="urunEkleBtn">+ Ürün ekle</button>
+        <button class="btn btn-ghost btn-sm" id="topluEkleBtn">Toplu ekle</button>
         <button class="btn btn-ghost btn-sm u-hidden" id="varsayilanBtn">Varsayılan ürün listesini yükle</button>
         <span class="u-text-soft" style="font-size:12.5px;">Paket: bir dökme/mamulden paketlenen ürün (adet + gramaj). Ambalaj: koli gibi sarf malzemesi.</span>
       </div>
@@ -159,6 +200,18 @@
   </main>
 </div>
 <div id="modalRoot"></div>
+<!-- Yazdırılabilir günlük föy -->
+<div id="cikti" class="u-hidden">
+  <div class="cikti-arac">
+    <button class="btn btn-primary" id="ciktiYazdir">🖨 Yazdır / PDF</button>
+    <button class="btn btn-dark" id="ciktiPng">Resim olarak indir</button>
+    <label class="cikti-sec"><input type="checkbox" id="ciktiStok" checked /> Stok tablosu</label>
+    <label class="cikti-sec"><input type="checkbox" id="ciktiSifir" /> Hareketsiz ürünler</label>
+    <span style="flex:1"></span>
+    <button class="btn btn-ghost" id="ciktiKapat">Kapat</button>
+  </div>
+  <div id="ciktiSayfa"></div>
+</div>
 <script type="module" src="js/fabrika-uretim.js?v=20261217"></script>
 </body>
 </html>
