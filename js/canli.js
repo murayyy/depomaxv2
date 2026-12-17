@@ -211,6 +211,7 @@ function kart(s) {
   const pc = toplam ? Math.round((tp + ek) / toplam * 100) : 0;
   const etiket = [
     s.kaynak === "fabrika" ? '<span class="tag">FABRİKA</span>' : "",
+    s.paralelKontrol && s.durum === "toplaniyor" ? `<span class="tag" style="background:var(--s2)">⚡ KONTROL ${Number(s.kontrolEdilenUrun) || 0}/${toplam}</span>` : "",
     s.aciliyet === "acil" ? '<span class="tag" style="background:var(--red)">ACİL</span>' : "",
     s.durum === "beklemede" || s.geriGonderildi ? '<span class="tag" style="background:var(--s2)">GERİ GÖNDERİLDİ</span>' : "",
     s.durum !== "beklemede" && !s.geriGonderildi && s.tekrarGonderimTarihi ? '<span class="tag" style="background:var(--s1)">TEKRAR GELDİ</span>' : ""

@@ -716,12 +716,20 @@ export async function stokGeriEkle(stokKodu, miktar, satir = null) {
    - ekranın eski önbelleği yüzünden yanlış miktar düşülmez,
    - eksikler sayfasında değişen "gerçek miktar" (gercekMiktar) her yerde aynı hesaplanır. */
 const _etkinMiktar = (u) => (u && u.gercekMiktar !== undefined && u.gercekMiktar !== null ? Number(u.gercekMiktar) || 0 : Number(u?.miktar) || 0);
-export async function urunToplamaGuncelle(siparisId, urunId, patch) {
+export const KONTROL_KILIDI = "Bu ürün kontrol edildi; değiştirmek için kontrolcüye bildirin.";
+export async function urunToplamaGuncelle(siparisId, urunId, patch, { kontrolKilidi = false } = {}) {
   const ref = doc(db, SIPARISLER, siparisId, "urunler", urunId);
   const sonuc = await runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists()) throw new Error("Ürün bulunamadı (silinmiş olabilir).");
     const once = snap.data();
+    // Paralel kontrol: kontrol edilmiş ürünün toplama bilgisi (toplandı / eksik / miktar) toplayıcıdan değişmez
+    const degisti = (k) => k in patch && (k === "toplandi" || k === "eksik"
+      ? !!patch[k] !== !!once[k]
+      : Number(patch[k]) !== Number(once[k]));
+    if (kontrolKilidi && once.kontrol && ["toplandi", "eksik", "miktar", "gercekMiktar"].some(degisti)) {
+      throw new Error(KONTROL_KILIDI);
+    }
     const sonra = { ...once, ...patch };
     tx.update(ref, { ...patch, guncellemeTarihi: serverTimestamp() });
     const dusulen = (u) => (u.toplandi ? _etkinMiktar(u) : 0);
@@ -730,6 +738,31 @@ export async function urunToplamaGuncelle(siparisId, urunId, patch) {
   if (sonuc.kod && sonuc.fark > 0) await stokDusur(sonuc.kod, sonuc.fark, sonuc.satir);
   else if (sonuc.kod && sonuc.fark < 0) await stokGeriEkle(sonuc.kod, -sonuc.fark, sonuc.satir);
   return sonuc;
+}
+
+/* Kontrol işareti. toplanmisOlmali (paralel kontrol, toplama sürerken): ürün SUNUCUDA toplandı
+   değilse işaretlenmez — ekran eski olsa bile toplanmamış ürün kontrol edilmiş sayılmaz. */
+export async function urunKontrolIsaretle(siparisId, urunId, patch, { toplanmisOlmali = false } = {}) {
+  const ref = doc(db, SIPARISLER, siparisId, "urunler", urunId);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error("Ürün bulunamadı (silinmiş olabilir).");
+    const u = snap.data();
+    if (patch.kontrol === true && toplanmisOlmali && !(u.toplandi && !u.eksik)) {
+      throw new Error("Bu ürün henüz toplanmadı; toplayıcı toplayınca kontrol edebilirsiniz.");
+    }
+    tx.update(ref, { ...patch, guncellemeTarihi: serverTimestamp() });
+    return u;
+  });
+}
+
+/* Admin: siparişte paralel kontrolü aç / kapat (toplama sürerken kontrol başlayabilsin). */
+export function paralelKontrolAyarla(siparisId, acik, kim) {
+  return updateDoc(doc(db, SIPARISLER, siparisId), {
+    paralelKontrol: !!acik,
+    paralelKontrolDegistiren: kim || "",
+    paralelKontrolTarihi: serverTimestamp()
+  });
 }
 
 /* Ürünü siparişten siler; toplanmışsa gözden düşülen miktar geri eklenir. */

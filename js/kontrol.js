@@ -2,7 +2,7 @@
 // KONTROL EKRANI MANTIĞI
 // ============================================================================
 import { auth, signOut, sayfaKorumasi, db as _db, doc as _doc, getDoc as _getDoc } from "./firebase.js";
-import { siparisleriDinle, siparisGuncelle, urunleriDinle, urunGuncelle, urunEkle, tumSiparisleriCanliDinle, siparisArsivle, suruculeriGetir, stokDusur, stokGeriEkle, stokGozaltiSifirla, katalogDinle, siparisAlanAta, alanlariDinle, siparisiSil, siparisiGeriGonder, stokKodlariGetir, urunToplamaGuncelle } from "./veri.js?v=20261217";
+import { siparisleriDinle, siparisGuncelle, urunleriDinle, urunGuncelle, urunEkle, tumSiparisleriCanliDinle, siparisArsivle, suruculeriGetir, stokDusur, stokGeriEkle, stokGozaltiSifirla, katalogDinle, siparisAlanAta, alanlariDinle, siparisiSil, siparisiGeriGonder, stokKodlariGetir, urunToplamaGuncelle, urunKontrolIsaretle } from "./veri.js?v=20261217b";
 import { stoklariDinle, stokRozetiHtml } from "./stok.js?v=20261030c";
 import { serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import {
@@ -99,6 +99,10 @@ sayfaKorumasi(["kontrolor"], (kullanici) => {
     document.getElementById("topNav").insertAdjacentHTML("beforeend",
       `<a class="topbar__link" href="toplama.html">📦 Toplama</a><a class="topbar__link" href="admin.html">👥 Yönetim</a><a class="topbar__link" href="performans.html">📊 Performans</a>`);
   }
+  // Siparişlerde ürün ürün bekleyen miktar
+  if (!document.querySelector('#topNav a[href="bekleyen.html"]')) {
+    document.getElementById("topNav").insertAdjacentHTML("beforeend", `<a class="topbar__link" href="bekleyen.html">📋 Bekleyen Ürünler</a>`);
+  }
   sekmeYukle("aktif");
 });
 
@@ -120,14 +124,35 @@ let sonSiparisListesi = [];
 
 function sekmeYukle(sekme) {
   if (siparisAbonelikIptal) siparisAbonelikIptal();
-  const durumlar = sekme === "aktif" ? ["toplandi", "kontrol_ediliyor"]
+  // "aktif": paralel kontrol açılmış ve toplaması süren siparişler de gelir (aşağıda süzülür)
+  const durumlar = sekme === "aktif" ? ["toplandi", "kontrol_ediliyor", "toplaniyor"]
     : sekme === "sevkbekleyen" ? ["tamamlandi"]
     : sekme === "arsiv" ? ["arsivlendi"]
     : ["sevk_edildi", "teslim_edildi"];  // şube teslim alınca da listede kalsın
   siparisAbonelikIptal = siparisleriDinle(durumlar, (liste) => {
-    sonSiparisListesi = liste;
+    sonSiparisListesi = liste.filter((s) => s.durum !== "toplaniyor" || s.paralelKontrol);
+    aktifSiparisiTazele(liste, sekme);
     filtreliSiparisleriGoster();
   });
+}
+
+/* Açık olan siparişin durumu başka ekrandan değişirse (toplama bitti, paralel kontrol kapandı)
+   detay ekranı kendini günceller: butonlar ve kilitler doğru kalır. */
+function aktifSiparisiTazele(liste, sekme) {
+  if (!aktifSiparis) return;
+  const yeni = liste.find((s) => s.id === aktifSiparis.id);
+  const once = { durum: aktifSiparis.durum, paralel: !!aktifSiparis.paralelKontrol };
+  if (yeni) {
+    ["durum", "paralelKontrol", "toplananUrun", "eksikUrun", "toplamUrun", "toplamaBitis", "kontrolBaslangic", "kontrolBaşlayan"]
+      .forEach((k) => { if (k in yeni) aktifSiparis[k] = yeni[k]; });
+  } else if (sekme === "aktif" && aktifSiparis.durum === "toplaniyor") {
+    aktifSiparis.paralelKontrol = false;   // paralel kontrol kapatıldı: liste dışında kaldı
+  } else return;
+  if (once.durum !== aktifSiparis.durum || once.paralel !== !!aktifSiparis.paralelKontrol) {
+    detayButonlariniGuncelle(aktifSiparis);
+    renderUrunler(saltOkunurMu(aktifSiparis));
+    if (once.durum === "toplaniyor" && aktifSiparis.durum === "toplandi") toast("✅ Toplama tamamlandı; kontrolü bitirebilirsiniz.", "success", 6000);
+  }
 }
 
 function filtreliSiparisleriGoster() {
@@ -177,7 +202,9 @@ function renderSiparisListesi(liste) {
           sevk_edildi: '<span class="badge badge-green">Sevk Edildi</span>',
           teslim_edildi: '<span class="badge badge-green">🎉 Teslim Edildi</span>',
           arsivlendi: '<span class="badge badge-gray">🗂 Arşiv</span>'
-        }[s.durum] || '<span class="badge badge-blue">Kontrol Bekliyor</span>');
+        }[s.durum] || (paralelSuruyor(s)
+          ? `<span class="badge badge-amber">⚡ Paralel · toplama sürüyor (${(s.toplananUrun || 0) + (s.eksikUrun || 0)}/${s.toplamUrun || 0})</span>`
+          : '<span class="badge badge-blue">Kontrol Bekliyor</span>'));
     const mo = s.mikroOnay && s.mikroOnay.durum;
     const onayRozeti = !MIKRO_OTOMATIK_AKTARIM || !mo ? ""
       : mo === "tamam" ? ' <span class="badge badge-green">✅ Mikro: şube teslim aldı</span>'
@@ -308,11 +335,7 @@ function siparisAc(siparis) {
     notEl.innerHTML = "🔒 Mikro aktarımı şu an sürüyor; bitince düzenleyebilirsiniz.";
     notEl.classList.remove("u-hidden");
   } else notEl.classList.add("u-hidden");
-  document.getElementById("tamamlaBtn").classList.toggle("u-hidden", siparis.durum !== "toplandi" && siparis.durum !== "kontrol_ediliyor");
-  document.getElementById("sevkeCevirBtn").classList.toggle("u-hidden", siparis.durum !== "tamamlandi");
-  document.getElementById("sistemeAktarBtn").classList.toggle("u-hidden", siparis.durum !== "sevk_edildi" && siparis.durum !== "teslim_edildi");
-  document.getElementById("barkodTaraBtn").classList.toggle("u-hidden", saltOkunur);
-  document.getElementById("urunEkleBtn").classList.toggle("u-hidden", saltOkunur);
+  detayButonlariniGuncelle(siparis);
 
   if (urunAbonelikIptal) urunAbonelikIptal();
   stokMap.clear();
@@ -337,6 +360,50 @@ function siparisAc(siparis) {
   });
 }
 
+/* İlk kontrol işaretinde: toplanmış siparişte durum "kontrol ediliyor" olur.
+   Paralel kontrolde (toplama sürerken) durum değişmez, sadece kontrol başlangıcı bir kez yazılır. */
+function kontrolBasladiYaz() {
+  const s = aktifSiparis;
+  if (!s) return;
+  const kim = mevcutKullanici.ad || mevcutKullanici.uid;
+  const baslangic = s.kontrolBaslangic || new Date().toISOString();
+  if (s.durum === "toplandi") {
+    s.durum = "kontrol_ediliyor";
+    const ilk = !s.kontrolBaslangic;
+    s.kontrolBaslangic = baslangic;
+    siparisGuncelle(s.id, { durum: "kontrol_ediliyor", kontrolBaslangic: baslangic, ...(ilk ? { kontrolBaşlayan: kim } : {}) });
+  } else if (paralelSuruyor(s) && !s.kontrolBaslangic) {
+    s.kontrolBaslangic = baslangic;
+    siparisGuncelle(s.id, { kontrolBaslangic: baslangic, kontrolBaşlayan: kim });
+  }
+}
+
+function detayButonlariniGuncelle(siparis) {
+  const saltOkunur = saltOkunurMu(siparis);
+  const paralel = paralelSuruyor(siparis);
+  document.getElementById("tamamlaBtn").classList.toggle("u-hidden", siparis.durum !== "toplandi" && siparis.durum !== "kontrol_ediliyor");
+  document.getElementById("sevkeCevirBtn").classList.toggle("u-hidden", siparis.durum !== "tamamlandi");
+  document.getElementById("sistemeAktarBtn").classList.toggle("u-hidden", siparis.durum !== "sevk_edildi" && siparis.durum !== "teslim_edildi");
+  document.getElementById("barkodTaraBtn").classList.toggle("u-hidden", saltOkunur);
+  document.getElementById("urunEkleBtn").classList.toggle("u-hidden", saltOkunur || paralel);
+  let el = document.getElementById("paralelNotu");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "paralelNotu";
+    el.style.cssText = "margin:8px 0;padding:10px 12px;border-radius:8px;font-size:13px;background:#E5EEF2;color:#2C5269;";
+    const detay = document.getElementById("detayGorunumu");
+    if (detay) detay.insertBefore(el, detay.children[1] || null);
+  }
+  if (paralel) {
+    el.innerHTML = "⚡ <b>Paralel kontrol — toplama sürüyor.</b> Sadece <b>toplanmış</b> ürünleri kontrol edebilirsiniz (soluk satırlar henüz toplanmadı). " +
+      "Toplandı / eksik / miktar toplayıcıdadır. Toplayıcı \"Toplamayı Tamamla\" deyince kontrolü bitirebilirsiniz.";
+    el.classList.remove("u-hidden");
+  } else if (siparis.durum === "toplaniyor") {
+    el.innerHTML = "🔒 Bu siparişte paralel kontrol kapatıldı; toplama bitince kontrol edilebilir.";
+    el.classList.remove("u-hidden");
+  } else el.classList.add("u-hidden");
+}
+
 document.getElementById("geriBtn").addEventListener("click", geriDon);
 function geriDon() {
   if (urunAbonelikIptal) { urunAbonelikIptal(); urunAbonelikIptal = null; }
@@ -359,8 +426,11 @@ function adminSevkDuzenler(s) {
 }
 const mikroNakliyeli = (s) => !!s && s.mikroAktarim && s.mikroAktarim.durum === "tamam" && s.mikroAktarim.tip === "nakliye";
 function saltOkunurMu(s) {
+  if (s && s.durum === "toplaniyor" && !s.paralelKontrol) return true;   // paralel kapandıysa sadece bakılır
   return !!s && ["tamamlandi", "sevk_edildi", "teslim_edildi"].includes(s.durum) && !adminSevkDuzenler(s);
 }
+/* Paralel kontrol: toplama sürerken kontrol. Sadece toplanmış ürün kontrol edilir; toplama bilgisi kilitli. */
+const paralelSuruyor = (s) => !!s && s.durum === "toplaniyor" && !!s.paralelKontrol;
 let csvUyarildi = false;
 function sevkSonrasiIzYaz() {
   if (!aktifSiparis) return;
@@ -500,28 +570,36 @@ function adaRozeti(u) {
 }
 
 function satirHtml(u, saltOkunur) {
+  const paralel = paralelSuruyor(aktifSiparis);
+  const kilitTopla = saltOkunur || paralel;                                   // toplama bilgisi toplayıcıda
+  const kilitKontrol = saltOkunur || (paralel && !(u.toplandi && !u.eksik));  // henüz toplanmamış: kontrol edilemez
+  const soluk = paralel && !u.toplandi && !u.eksik ? ' style="opacity:.5" title="Henüz toplanmadı"' : "";
   return `
-    <tr class="${durumSinifi(u)}" data-uid="${u.id}">
+    <tr class="${durumSinifi(u)}" data-uid="${u.id}"${soluk}>
       <td class="cell-code">${kacisEt(u.kod)}</td>
       <td>${kacisEt(u.ad)}${adaRozeti(u)}${u.katalogDisi ? ' <span class="badge badge-amber" style="font-size:10px;">Özel Talep</span>' : ""}</td>
-      <td><input type="text" inputmode="decimal" class="cell-qty-input" data-rol="miktar" value="${etkinMiktar(u)}" ${saltOkunur ? "disabled" : ""} />${istenenRozeti(u)}</td>
+      <td><input type="text" inputmode="decimal" class="cell-qty-input" data-rol="miktar" value="${etkinMiktar(u)}" ${kilitTopla ? "disabled" : ""} />${istenenRozeti(u)}</td>
       <td>${kacisEt(u.birim || "—")}</td>
       <td>${depoStokHucresi(u.kod)}</td>
       <td><span class="reyon-tag">${kacisEt(u.reyon || "—")}</span></td>
       <td>${kacisEt(u.aciklama || "—")}</td>
       <td class="cell-code">${kacisEt(u.barkod)}</td>
-      <td><input type="checkbox" class="checkbox-lg" data-rol="toplandi" ${u.toplandi ? "checked" : ""} ${saltOkunur ? "disabled" : ""} /></td>
-      <td><input type="checkbox" class="checkbox-lg" data-rol="eksik" ${u.eksik ? "checked" : ""} ${saltOkunur ? "disabled" : ""} /></td>
+      <td><input type="checkbox" class="checkbox-lg" data-rol="toplandi" ${u.toplandi ? "checked" : ""} ${kilitTopla ? "disabled" : ""} /></td>
+      <td><input type="checkbox" class="checkbox-lg" data-rol="eksik" ${u.eksik ? "checked" : ""} ${kilitTopla ? "disabled" : ""} /></td>
       <td class="u-text-soft" style="font-size:12px;">${kacisEt(u.toplayanKullanici || "—")}</td>
       <td><input class="input" data-rol="not" value="${kacisEt(u.kontrolNotu || "")}" placeholder="—" ${saltOkunur ? "disabled" : ""} style="min-width:120px;" /></td>
-      <td><input type="checkbox" class="checkbox-lg cb-blue" data-rol="kontrol" ${u.kontrol ? "checked" : ""} ${saltOkunur ? "disabled" : ""} /></td>
+      <td><input type="checkbox" class="checkbox-lg cb-blue" data-rol="kontrol" ${u.kontrol ? "checked" : ""} ${kilitKontrol ? "disabled" : ""} /></td>
       <td class="u-text-soft" style="font-size:12px;">${kacisEt(u.kontrolEdenKullanici || "—")}</td>
     </tr>`;
 }
 
 function kartHtml(u, saltOkunur) {
+  const paralel = paralelSuruyor(aktifSiparis);
+  const kilitTopla = saltOkunur || paralel;                                   // toplama bilgisi toplayıcıda
+  const kilitKontrol = saltOkunur || (paralel && !(u.toplandi && !u.eksik));  // henüz toplanmamış: kontrol edilemez
+  const soluk = paralel && !u.toplandi && !u.eksik ? ' style="opacity:.5" title="Henüz toplanmadı"' : "";
   return `
-    <div class="row-card ${durumSinifi(u)}" data-uid="${u.id}">
+    <div class="row-card ${durumSinifi(u)}" data-uid="${u.id}"${soluk}>
       <div class="row-card__top">
         <div>
           <div class="row-card__name">${kacisEt(u.ad)}${adaRozeti(u)}</div>
@@ -530,7 +608,7 @@ function kartHtml(u, saltOkunur) {
         <span class="reyon-tag">${kacisEt(u.reyon || "—")}</span>
       </div>
       <div class="row-card__grid">
-        <div><div class="row-card__label">Miktar</div><input type="text" inputmode="decimal" class="cell-qty-input" data-rol="miktar" value="${etkinMiktar(u)}" ${saltOkunur ? "disabled" : ""} />${istenenRozeti(u)}</div>
+        <div><div class="row-card__label">Miktar</div><input type="text" inputmode="decimal" class="cell-qty-input" data-rol="miktar" value="${etkinMiktar(u)}" ${kilitTopla ? "disabled" : ""} />${istenenRozeti(u)}</div>
         <div><div class="row-card__label">Birim</div>${kacisEt(u.birim || "—")}</div>
         <div><div class="row-card__label">Depo Stok</div>${depoStokHucresi(u.kod)}</div>
         <div><div class="row-card__label">Açıklama</div>${kacisEt(u.aciklama || "—")}</div>
@@ -540,9 +618,9 @@ function kartHtml(u, saltOkunur) {
         <input class="input" data-rol="not" value="${kacisEt(u.kontrolNotu || "")}" placeholder="Varsa not ekleyin" ${saltOkunur ? "disabled" : ""} />
       </div>
       <div class="row-card__actions">
-        <label class="row-card__action"><input type="checkbox" class="checkbox-lg" data-rol="toplandi" ${u.toplandi ? "checked" : ""} ${saltOkunur ? "disabled" : ""} /> Toplandı</label>
-        <label class="row-card__action"><input type="checkbox" class="checkbox-lg" data-rol="eksik" ${u.eksik ? "checked" : ""} ${saltOkunur ? "disabled" : ""} /> Eksik</label>
-        <label class="row-card__action"><input type="checkbox" class="checkbox-lg cb-blue" data-rol="kontrol" ${u.kontrol ? "checked" : ""} ${saltOkunur ? "disabled" : ""} /> Kontrol Edildi</label>
+        <label class="row-card__action"><input type="checkbox" class="checkbox-lg" data-rol="toplandi" ${u.toplandi ? "checked" : ""} ${kilitTopla ? "disabled" : ""} /> Toplandı</label>
+        <label class="row-card__action"><input type="checkbox" class="checkbox-lg" data-rol="eksik" ${u.eksik ? "checked" : ""} ${kilitTopla ? "disabled" : ""} /> Eksik</label>
+        <label class="row-card__action"><input type="checkbox" class="checkbox-lg cb-blue" data-rol="kontrol" ${u.kontrol ? "checked" : ""} ${kilitKontrol ? "disabled" : ""} /> Kontrol Edildi</label>
       </div>
       <div class="u-text-soft" style="font-size:11.5px; margin-top:6px; display:flex; gap:12px; flex-wrap:wrap;">
         ${u.toplayanKullanici ? `<span>Toplayan: ${kacisEt(u.toplayanKullanici)}</span>` : ""}
@@ -559,6 +637,7 @@ function baglaSatirOlaylari(kapsayici, saltOkunur) {
     const miktarInput = satir.querySelector('[data-rol="miktar"]');
     if (miktarInput) {
       miktarInput.addEventListener("input", debounce(() => {
+        if (paralelSuruyor(aktifSiparis)) return;   // toplama sürerken miktar toplayıcıda
         const urun = urunlerCache.find((u) => u.id === uid);
         const yeniMiktar = ondalikOku(miktarInput.value);
         const gercekVar = urun && urun.gercekMiktar !== undefined && urun.gercekMiktar !== null;
@@ -583,6 +662,7 @@ function baglaSatirOlaylari(kapsayici, saltOkunur) {
     const toplandiCb = satir.querySelector('[data-rol="toplandi"]');
     if (toplandiCb) {
       toplandiCb.addEventListener("change", async () => {
+        if (paralelSuruyor(aktifSiparis)) { toplandiCb.checked = !toplandiCb.checked; return; }
         if (!toplandiCb.checked && !(await kaldirmaOnayi(toplandiCb, "Bu ürünün \"Toplandı\" işareti kaldırılacak."))) return;
         const urun = urunlerCache.find((u) => u.id === uid);
         const eskiEksikti = urun && urun.eksik;
@@ -605,6 +685,7 @@ function baglaSatirOlaylari(kapsayici, saltOkunur) {
     const eksikCb = satir.querySelector('[data-rol="eksik"]');
     if (eksikCb) {
       eksikCb.addEventListener("change", async () => {
+        if (paralelSuruyor(aktifSiparis)) { eksikCb.checked = !eksikCb.checked; return; }
         const once = urunlerCache.find((u) => u.id === uid);
         if (!eksikCb.checked && !(await kaldirmaOnayi(eksikCb, "Bu ürünün \"Eksik\" işareti kaldırılacak."))) return;
         if (eksikCb.checked && once?.toplandi && !(await kaldirmaOnayi(eksikCb, "Bu ürün \"Toplandı\" işaretli; eksiğe çevrilirse toplandı işareti kalkacak."))) return;
@@ -632,11 +713,15 @@ function baglaSatirOlaylari(kapsayici, saltOkunur) {
         if (!kontrolCb.checked && !(await kaldirmaOnayi(kontrolCb, "Bu ürünün \"Kontrol Edildi\" işareti kaldırılacak."))) return;
         const patch = { kontrol: kontrolCb.checked };
         if (kontrolCb.checked) patch.kontrolEdenKullanici = mevcutKullanici.ad || mevcutKullanici.uid;
-        await urunGuncelle(aktifSiparis.id, uid, patch);
-        if (aktifSiparis.durum === "toplandi") {
-          aktifSiparis.durum = "kontrol_ediliyor";
-          siparisGuncelle(aktifSiparis.id, { durum: "kontrol_ediliyor", kontrolBaslangic: new Date().toISOString(), kontrolBaşlayan: mevcutKullanici.ad || mevcutKullanici.uid });
+        try {
+          // Paralel kontrolde ürün sunucuda toplanmış değilse işaretlenmez
+          await urunKontrolIsaretle(aktifSiparis.id, uid, patch, { toplanmisOlmali: paralelSuruyor(aktifSiparis) });
+        } catch (e) {
+          kontrolCb.checked = !kontrolCb.checked;
+          toast(e.message || String(e), "error", 6000);
+          return;
         }
+        kontrolBasladiYaz();
       });
     }
     const notInput = satir.querySelector('[data-rol="not"]');
@@ -694,6 +779,11 @@ function barkodOkundu(kod) {
     return;
   }
   sonBulunamadiBarkod = null;
+  if (paralelSuruyor(aktifSiparis) && !(urun.toplandi && !urun.eksik)) {
+    sesCal("hata");
+    toast(`${urun.ad}: henüz toplanmadı, toplanınca kontrol edebilirsiniz.`, "info", 4000);
+    return;
+  }
   sesCal("basari");
   if (tarayici) tarayici.durdur();
   document.getElementById("tarayiciModal").classList.add("u-hidden");
@@ -723,11 +813,11 @@ function taramaSonucModalAc(urun) {
   root.querySelector('[data-role="backdrop"]').onclick = (e) => { if (e.target.dataset.role === "backdrop") devamEt(); };
   root.querySelector('[data-role="onayla"]').onclick = async () => {
     const not = document.getElementById("tsNot").value.trim();
-    await urunGuncelle(aktifSiparis.id, urun.id, { kontrol: true, kontrolNotu: not, kontrolEdenKullanici: mevcutKullanici.ad || mevcutKullanici.uid });
-    if (aktifSiparis.durum === "toplandi") {
-      aktifSiparis.durum = "kontrol_ediliyor";
-      siparisGuncelle(aktifSiparis.id, { durum: "kontrol_ediliyor", kontrolBaslangic: new Date().toISOString(), kontrolBaşlayan: mevcutKullanici.ad || mevcutKullanici.uid });
-    }
+    try {
+      await urunKontrolIsaretle(aktifSiparis.id, urun.id, { kontrol: true, kontrolNotu: not, kontrolEdenKullanici: mevcutKullanici.ad || mevcutKullanici.uid },
+        { toplanmisOlmali: paralelSuruyor(aktifSiparis) });
+    } catch (e) { toast(e.message || String(e), "error", 6000); devamEt(); return; }
+    kontrolBasladiYaz();
     toast(`${urun.ad} kontrol edildi.`, "success");
     devamEt();
   };
