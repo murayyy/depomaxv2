@@ -2,7 +2,7 @@
 // KONTROL EKRANI MANTIĞI
 // ============================================================================
 import { auth, signOut, sayfaKorumasi, db as _db, doc as _doc, getDoc as _getDoc } from "./firebase.js";
-import { siparisleriDinle, siparisGuncelle, urunleriDinle, urunGuncelle, urunEkle, tumSiparisleriCanliDinle, siparisArsivle, suruculeriGetir, stokDusur, stokGeriEkle, stokGozaltiSifirla, katalogDinle, siparisAlanAta, alanlariDinle, siparisiSil, siparisiGeriGonder, stokKodlariGetir } from "./veri.js?v=20261118";
+import { siparisleriDinle, siparisGuncelle, urunleriDinle, urunGuncelle, urunEkle, tumSiparisleriCanliDinle, siparisArsivle, suruculeriGetir, stokDusur, stokGeriEkle, stokGozaltiSifirla, katalogDinle, siparisAlanAta, alanlariDinle, siparisiSil, siparisiGeriGonder, stokKodlariGetir, urunToplamaGuncelle } from "./veri.js?v=20261217";
 import { stoklariDinle, stokRozetiHtml } from "./stok.js?v=20261030c";
 import { serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import {
@@ -568,14 +568,16 @@ function baglaSatirOlaylari(kapsayici, saltOkunur) {
           patch.miktarDuzeltildi = true;
           patch.miktarDuzeltenKullanici = mevcutKullanici.ad || mevcutKullanici.uid;
         }
-        toplananMiktarFarkiniUygula(urun, yeniMiktar);
+        if (urun) { if (gercekVar) urun.gercekMiktar = yeniMiktar; else urun.miktar = yeniMiktar; }
         const sevkSonrasi = adminSevkDuzenler(aktifSiparis);
         if (sevkSonrasi) {
           patch.sevkSonrasiDegisti = true;
           patch.sevkSonrasiDegistiren = mevcutKullanici.ad || mevcutKullanici.uid;
         }
-        // Önce ürün yazılsın, sonra Mikro fişi güncelleme isteği gitsin
-        Promise.resolve(urunGuncelle(aktifSiparis.id, uid, patch)).then(() => { if (sevkSonrasi) sevkSonrasiIzYaz(); });
+        // Önce ürün yazılsın (göz farkı sunucudaki önceki miktara göre bir kez), sonra Mikro fişi güncelleme isteği gitsin
+        urunToplamaGuncelle(aktifSiparis.id, uid, patch)
+          .then(() => { if (sevkSonrasi) sevkSonrasiIzYaz(); })
+          .catch((e) => toast("Miktar kaydedilemedi: " + (e.message || e), "error"));
       }, 400));
     }
     const toplandiCb = satir.querySelector('[data-rol="toplandi"]');
@@ -591,15 +593,13 @@ function baglaSatirOlaylari(kapsayici, saltOkunur) {
             patch.duzeltildi = true;
             patch.duzeltenkKullanici = mevcutKullanici.ad || mevcutKullanici.uid;
           }
-          // Daha önce toplanmamışsa düş (eksikten ya da işaretsizden toplandıya)
-          if (urun?.kod && !urun.toplandi) stokDusur(urun.kod, etkinMiktar(urun), urun);
+          // Göz düşümü urunToplamaGuncelle içinde: sunucuda toplanmamışsa düşer (iki kez düşmez)
           if (urun) { urun.toplandi = true; urun.eksik = false; }
         } else {
           patch.duzeltildi = false;
-          if (urun?.kod && urun.toplandi) stokGeriEkle(urun.kod, etkinMiktar(urun), urun);
           if (urun) urun.toplandi = false;
         }
-        urunGuncelle(aktifSiparis.id, uid, patch);
+        urunToplamaGuncelle(aktifSiparis.id, uid, patch).catch((e) => toast("Kaydedilemedi: " + (e.message || e), "error"));
       });
     }
     const eksikCb = satir.querySelector('[data-rol="eksik"]');
@@ -617,14 +617,13 @@ function baglaSatirOlaylari(kapsayici, saltOkunur) {
             // Toplayıcı "toplandı" demişti ama kontrolör "eksik" buldu — kontrolör tespiti
             patch.kontrolorEksikTespiti = true;
             patch.kontrolorEksikTespitiKullanici = mevcutKullanici.ad || mevcutKullanici.uid;
-            // Ürün alınmamış: düşülen stok/göz geri eklenir
-            if (urun.kod) stokGeriEkle(urun.kod, etkinMiktar(urun), urun);
+            // Ürün alınmamış: düşülen stok/göz geri eklenir (urunToplamaGuncelle)
           }
           if (urun) { urun.toplandi = false; urun.eksik = true; }
         } else {
           patch.kontrolorEksikTespiti = false;
         }
-        urunGuncelle(aktifSiparis.id, uid, patch);
+        urunToplamaGuncelle(aktifSiparis.id, uid, patch).catch((e) => toast("Kaydedilemedi: " + (e.message || e), "error"));
       });
     }
     const kontrolCb = satir.querySelector('[data-rol="kontrol"]');
@@ -662,14 +661,6 @@ function istenenRozeti(u) {
   return `<div class="u-text-soft" style="font-size:11px;margin-top:2px;" title="Eksikler sayfasında değiştirildi">istenen ${sayiBicimle(u.miktar)}</div>`;
 }
 
-function toplananMiktarFarkiniUygula(urun, yeniMiktar) {
-  if (!urun || !urun.toplandi || !urun.kod) return;
-  const fark = (Number(yeniMiktar) || 0) - etkinMiktar(urun);
-  if (fark > 0) stokDusur(urun.kod, fark, urun);
-  else if (fark < 0) stokGeriEkle(urun.kod, -fark, urun);
-  if (urun.gercekMiktar !== undefined && urun.gercekMiktar !== null) urun.gercekMiktar = Number(yeniMiktar) || 0;
-  else urun.miktar = Number(yeniMiktar) || 0;
-}
 
 /* ---------------- Barkod tarama ---------------- */
 document.getElementById("barkodTaraBtn").addEventListener("click", barkodModalAc);

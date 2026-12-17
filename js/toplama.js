@@ -5,8 +5,9 @@ import { auth, signOut, sayfaKorumasi } from "./firebase.js";
 import {
   siparisleriDinle, siparisOlustur, siparisGuncelle, tumSiparisleriCanliDinle,
   urunleriDinle, urunleriTopluEkle, urunEkle, urunGuncelle, urunSil,
-  stokDusur, stokGeriEkle, katalogDinle, siparisiSil, siparisiGeriGonder
-} from "./veri.js?v=20261118";
+  stokDusur, stokGeriEkle, katalogDinle, siparisiSil, siparisiGeriGonder,
+  urunToplamaGuncelle, urunSilGozDuzelt
+} from "./veri.js?v=20261217";
 import { stoklariDinle, stokRozetiHtml } from "./stok.js?v=20261030c";
 import {
   arayuzHazirla, toast, onayIste, yukleniyorGoster, yukleniyorKapat,
@@ -534,8 +535,12 @@ function baglaSatirOlaylari(kapsayici, saltOkunur) {
     if (miktarInput) {
       miktarInput.addEventListener("input", debounce(() => {
         const yeniMiktar = ondalikOku(miktarInput.value);
-        toplananMiktarFarkiniUygula(urunlerCache.find((u) => u.id === uid), yeniMiktar);
-        urunGuncelle(aktifSiparis.id, uid, { miktar: yeniMiktar });
+        const urun = urunlerCache.find((u) => u.id === uid);
+        const gercekVar = urun && urun.gercekMiktar !== undefined && urun.gercekMiktar !== null;
+        // Göz farkı sunucudaki önceki miktara göre bir kez uygulanır
+        urunToplamaGuncelle(aktifSiparis.id, uid, gercekVar ? { gercekMiktar: yeniMiktar } : { miktar: yeniMiktar })
+          .catch((e) => toast("Miktar kaydedilemedi: " + (e.message || e), "error"));
+        if (urun) { if (gercekVar) urun.gercekMiktar = yeniMiktar; else urun.miktar = yeniMiktar; }
       }, 400));
     }
     const toplandiCb = satir.querySelector('[data-rol="toplandi"]');
@@ -547,13 +552,12 @@ function baglaSatirOlaylari(kapsayici, saltOkunur) {
         const patch = toplandiCb.checked ? { toplandi: true, eksik: false, toplanmaZamani: new Date() } : { toplandi: false };
         if (toplandiCb.checked) {
           patch.toplayanKullanici = mevcutKullanici.ad || mevcutKullanici.uid;
-          if (urun?.kod && !urun.toplandi) stokDusur(urun.kod, urun.miktar, urun);
           if (urun) { urun.toplandi = true; urun.eksik = false; }  // önbellek hemen güncellenir
         } else {
-          if (urun?.kod && urun.toplandi) stokGeriEkle(urun.kod, urun.miktar, urun);
           if (urun) urun.toplandi = false;
         }
-        urunGuncelle(aktifSiparis.id, uid, patch);
+        // Göz / gözaltı düşümü sunucudaki önceki duruma göre (iki kez düşmez)
+        urunToplamaGuncelle(aktifSiparis.id, uid, patch).catch((e) => toast("Kaydedilemedi: " + (e.message || e), "error"));
         if (toplandiCb.checked) toplamaBasladi();
       });
     }
@@ -567,13 +571,12 @@ function baglaSatirOlaylari(kapsayici, saltOkunur) {
         const patch = eksikCb.checked ? { eksik: true, toplandi: false } : { eksik: false };
         if (eksikCb.checked) {
           patch.toplayanKullanici = mevcutKullanici.ad || mevcutKullanici.uid;
-          // Toplandı işaretliyken eksiğe çevrildiyse düşülen stok/göz geri eklenir
-          if (urun?.kod && urun.toplandi) stokGeriEkle(urun.kod, urun.miktar, urun);
+          // Toplandı işaretliyken eksiğe çevrildiyse düşülen stok/göz geri eklenir (urunToplamaGuncelle)
           if (urun) { urun.toplandi = false; urun.eksik = true; }
         } else if (urun) {
           urun.eksik = false;
         }
-        urunGuncelle(aktifSiparis.id, uid, patch);
+        urunToplamaGuncelle(aktifSiparis.id, uid, patch).catch((e) => toast("Kaydedilemedi: " + (e.message || e), "error"));
         if (eksikCb.checked) toplamaBasladi();
       });
     }
@@ -581,21 +584,12 @@ function baglaSatirOlaylari(kapsayici, saltOkunur) {
     if (silBtn) {
       silBtn.addEventListener("click", async () => {
         const onay = await onayIste({ baslik: "Ürünü Sil", metin: "Bu ürünü siparişten kaldırmak istediğinize emin misiniz?", tehlikeli: true, onayMetni: "Sil" });
-        if (onay) { await urunSil(aktifSiparis.id, uid); toast("Ürün silindi.", "info"); }
+        if (onay) { await urunSilGozDuzelt(aktifSiparis.id, uid); toast("Ürün silindi.", "info"); }
       });
     }
   });
 }
 
-/* Toplanmış ürünün miktarı değişince stok/göz farkını uygula.
-   Önbellekteki ürünü hemen günceller ki art arda değişikliklerde fark iki kez sayılmasın. */
-function toplananMiktarFarkiniUygula(urun, yeniMiktar) {
-  if (!urun || !urun.toplandi || !urun.kod) return;
-  const fark = (Number(yeniMiktar) || 0) - (Number(urun.miktar) || 0);
-  if (fark > 0) stokDusur(urun.kod, fark, urun);
-  else if (fark < 0) stokGeriEkle(urun.kod, -fark, urun);
-  urun.miktar = Number(yeniMiktar) || 0;
-}
 
 /* ---------------- Mevcut siparişe Excel'den ürün ekle ---------------- */
 document.getElementById("excelYukleBtn").addEventListener("click", () => {
@@ -752,13 +746,13 @@ function taramaSonucModalAc(urun) {
   root.querySelector('[data-role="toplandi"]').onclick = async () => {
     const miktar = ondalikOku(document.getElementById("tsMiktar").value);
     const guncel = urunlerCache.find((u) => u.id === urun.id) || urun;
-    // Stoktan düş: zaten toplanmışsa sadece miktar farkı, değilse tamamı
-    if (guncel.kod) {
-      if (guncel.toplandi) toplananMiktarFarkiniUygula(guncel, miktar);
-      else stokDusur(guncel.kod, miktar, guncel);
-    }
-    guncel.toplandi = true; guncel.eksik = false; guncel.miktar = miktar;
-    await urunGuncelle(aktifSiparis.id, urun.id, { toplandi: true, eksik: false, miktar, toplayanKullanici: mevcutKullanici.ad || mevcutKullanici.uid, toplanmaZamani: new Date() });
+    const gercekVar = guncel.gercekMiktar !== undefined && guncel.gercekMiktar !== null;
+    const miktarAlani = gercekVar ? { gercekMiktar: miktar } : { miktar };
+    guncel.toplandi = true; guncel.eksik = false; Object.assign(guncel, miktarAlani);
+    // Göz/gözaltı: sunucudaki önceki duruma göre (zaten toplanmışsa sadece fark) bir kez uygulanır
+    try {
+      await urunToplamaGuncelle(aktifSiparis.id, urun.id, { toplandi: true, eksik: false, ...miktarAlani, toplayanKullanici: mevcutKullanici.ad || mevcutKullanici.uid, toplanmaZamani: new Date() });
+    } catch (e) { toast("Kaydedilemedi: " + (e.message || e), "error"); return; }
     toplamaBasladi();
     toast(`${urun.ad} toplandı. Stok güncellendi.`, "success");
     devamEt();
@@ -766,9 +760,11 @@ function taramaSonucModalAc(urun) {
   root.querySelector('[data-role="eksik"]').onclick = async () => {
     const miktar = ondalikOku(document.getElementById("tsMiktar").value);
     const guncel = urunlerCache.find((u) => u.id === urun.id) || urun;
-    if (guncel.kod && guncel.toplandi) stokGeriEkle(guncel.kod, guncel.miktar, guncel);
+    const gercekVar = guncel.gercekMiktar !== undefined && guncel.gercekMiktar !== null;
     guncel.toplandi = false; guncel.eksik = true;
-    await urunGuncelle(aktifSiparis.id, urun.id, { eksik: true, toplandi: false, miktar, toplayanKullanici: mevcutKullanici.ad || mevcutKullanici.uid });
+    try {
+      await urunToplamaGuncelle(aktifSiparis.id, urun.id, { eksik: true, toplandi: false, ...(gercekVar ? { gercekMiktar: miktar } : { miktar }), toplayanKullanici: mevcutKullanici.ad || mevcutKullanici.uid });
+    } catch (e) { toast("Kaydedilemedi: " + (e.message || e), "error"); return; }
     toplamaBasladi();
     toast(`${urun.ad} eksik olarak işaretlendi.`, "info");
     devamEt();

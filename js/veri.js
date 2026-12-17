@@ -710,6 +710,42 @@ export async function stokGeriEkle(stokKodu, miktar, satir = null) {
   }
 }
 
+/* Ürün satırını (toplandı / eksik / miktar) günceller ve toplama gözü + gözaltı farkını
+   SUNUCUDAKİ önceki duruma göre BİR KEZ uygular. Böylece:
+   - aynı ürünü iki cihaz (iki toplayıcı, toplayıcı + kontrolcü, eksikler sayfası) işaretlese de göz iki kez düşmez,
+   - ekranın eski önbelleği yüzünden yanlış miktar düşülmez,
+   - eksikler sayfasında değişen "gerçek miktar" (gercekMiktar) her yerde aynı hesaplanır. */
+const _etkinMiktar = (u) => (u && u.gercekMiktar !== undefined && u.gercekMiktar !== null ? Number(u.gercekMiktar) || 0 : Number(u?.miktar) || 0);
+export async function urunToplamaGuncelle(siparisId, urunId, patch) {
+  const ref = doc(db, SIPARISLER, siparisId, "urunler", urunId);
+  const sonuc = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error("Ürün bulunamadı (silinmiş olabilir).");
+    const once = snap.data();
+    const sonra = { ...once, ...patch };
+    tx.update(ref, { ...patch, guncellemeTarihi: serverTimestamp() });
+    const dusulen = (u) => (u.toplandi ? _etkinMiktar(u) : 0);
+    return { kod: String(sonra.kod || once.kod || "").trim(), fark: _yuvarla(dusulen(sonra) - dusulen(once)), satir: sonra };
+  });
+  if (sonuc.kod && sonuc.fark > 0) await stokDusur(sonuc.kod, sonuc.fark, sonuc.satir);
+  else if (sonuc.kod && sonuc.fark < 0) await stokGeriEkle(sonuc.kod, -sonuc.fark, sonuc.satir);
+  return sonuc;
+}
+
+/* Ürünü siparişten siler; toplanmışsa gözden düşülen miktar geri eklenir. */
+export async function urunSilGozDuzelt(siparisId, urunId) {
+  const ref = doc(db, SIPARISLER, siparisId, "urunler", urunId);
+  const once = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) return null;
+    const veri = snap.data();
+    tx.delete(ref);
+    return veri;
+  });
+  if (once && once.toplandi && once.kod) await stokGeriEkle(String(once.kod).trim(), _etkinMiktar(once), once);
+  return once;
+}
+
 // Sisteme aktarıldıktan sonra gözaltıyı sıfırla
 export async function stokGozaltiSifirla(stokKodlari) {
   if (!stokKodlari?.length) return;
