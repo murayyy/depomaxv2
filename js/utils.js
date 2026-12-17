@@ -33,7 +33,7 @@ export function arayuzHazirla() {
 const MENU_GRUPLARI = [
   ["Operasyon", ["toplama", "kontrol", "eksikler", "canli", "paletci", "transferler", "kagit", "monitor", "fatura-talebi", "bekleyen"]],
   ["Depo", ["raf", "ikmal", "sayim", "stok-karsilastir", "isi", "ikiz"]],
-  ["Üretim", ["uretim", "fabrika"]],
+  ["Üretim", ["uretim", "fabrika", "fabrika-uretim"]],
   ["Yönetim", ["admin", "performans", "subeler", "faturalar"]]
 ];
 const sayfaAdi = (href) => String(href || "").split("/").pop().split(/[?#]/)[0].replace(/\.html$/, "");

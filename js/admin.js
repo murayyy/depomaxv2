@@ -32,6 +32,11 @@ arayuzHazirla();
     t.className = "topbar__link"; t.href = "transferler.html"; t.textContent = "🔁 Transfer · İade · Firma";
     nav.appendChild(t);
   }
+  if (nav && !nav.querySelector('a[href="fabrika-uretim.html"]')) {
+    const u = document.createElement("a");
+    u.className = "topbar__link"; u.href = "fabrika-uretim.html"; u.textContent = "🏭 Fabrika Üretim";
+    nav.appendChild(u);
+  }
   if (nav && !nav.querySelector('a[href="faturalar.html"]')) {
     const f = document.createElement("a");
     f.className = "topbar__link"; f.href = "faturalar.html"; f.textContent = "🧾 Fatura Talepleri";

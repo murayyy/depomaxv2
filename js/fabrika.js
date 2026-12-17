@@ -27,6 +27,10 @@ sayfaKorumasi(["fabrika", "admin"], (kullanici) => {
   katalogDinle(katalogGuncellendi);
   subeSiparisleriDinle(kullanici.uid, renderSiparislerim);   // fabrikanın merkezden istedikleri
   fabrikaSiparisleriniDinle(merkezSiparisleriGeldi);         // merkezin fabrikadan istedikleri
+  const nav = document.querySelector(".topbar__nav");          // günlük üretim föyü
+  if (nav && !nav.querySelector('a[href="fabrika-uretim.html"]')) {
+    nav.insertAdjacentHTML("beforeend", '<a class="topbar__link" href="fabrika-uretim.html">🏭 Üretim Föyü</a>');
+  }
 });
 
 document.getElementById("cikisBtn").addEventListener("click", async () => {
