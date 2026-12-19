@@ -83,6 +83,7 @@
         <button class="btn btn-ghost btn-sm is-active" data-sekme="raflar">📦 Raflar</button>
         <button class="btn btn-ghost btn-sm" data-sekme="envanter">📋 Tüm Ürünler</button>
         <button class="btn btn-ghost btn-sm" data-sekme="ozet">🗺 Doluluk Özeti</button>
+        <button class="btn btn-ghost btn-sm" data-sekme="iade">↩ İade Bekleyenler <span id="iadeSayac" class="badge badge-red u-hidden" style="font-size:11px;"></span></button>
       </div>
     </div>
 
@@ -120,6 +121,16 @@
       <div class="row-cards" id="envanterKartlar"></div>
     </div>
 
+    <!-- İADE BEKLEYENLER -->
+    <div id="iadeBloku" class="u-hidden">
+      <div class="toolbar" style="margin-bottom:14px;gap:8px;">
+        <div class="u-text-soft" style="font-size:13px;">Rafta duran ama firmaya iade edilecek ürünler. Toplama ve eksikler bu ürünleri önermez. Firma alınca "İade edildi" deyin, raftan düşer.</div>
+        <span style="flex:1"></span>
+        <button class="btn btn-ghost btn-sm" id="iadeExcelBtn">⬇ Excel</button>
+      </div>
+      <div id="iadeListe"></div>
+    </div>
+
     <div id="ozetBloku" class="u-hidden">
       <div id="ozetGrid"></div>
     </div>
@@ -136,6 +147,6 @@
       });
     }
   </script>
-<script type="module" src="js/raf.js?v=20261211"></script>
+<script type="module" src="js/raf.js?v=20261219"></script>
 </body>
 </html>
