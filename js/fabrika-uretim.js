@@ -209,7 +209,9 @@ function hareketHtml(h, kapali) {
       · <b>fire ${sayiBicimle(o.fire)} kg (%${sayiBicimle(o.firePct)})</b>`;
   } else if (h.tip === "paketleme") {
     const o = h.ozet || {};
-    detay = o.ayniKod
+    detay = o.toplu
+      ? `<b>${ad(o.hedefId)}</b> ← ${(o.kaynaklar || []).map((x) => `${ad(x.urunId)} ${sayiBicimle(x.kg)} kg`).join(", ")} · giriş <b>${sayiBicimle(o.paketKg)}</b> kg${o.fark ? ` · fark ${sayiBicimle(o.fark)} kg` : ""}`
+      : o.ayniKod
       ? `${ad(o.kaynakId)} <b>${sayiBicimle(o.paketKg)}</b> kg paketlendi${o.adet ? ` (${sayiBicimle(o.adet)} paket)` : ""}${o.cesitler?.length ? ": " + o.cesitler.map((c) => `${ad(c.urunId)} ${sayiBicimle(c.kg)} kg`).join(", ") : ""} · aynı kod`
       : `${ad(o.kaynakId)} <b>${sayiBicimle(o.kullanilan)}</b> kg → ` + satirlar.filter((s) => s.rol === "cikti").map((s) => `${ad(s.urunId)} <b>${sayiBicimle(s.miktar)} ${birimOf(urunler.get(s.urunId))}</b>${s.adet ? ` (${sayiBicimle(s.adet)} paket)` : ""}`).join(", ")
         + (o.fark ? ` · fark ${sayiBicimle(o.fark)} kg` : "");
@@ -393,11 +395,17 @@ function paketlemeFormu() {
   const paketler = aktifUrunler(["paket"], true);
   const kaynaklar = [...new Set([...paketler.map((p) => p.kaynakId), ...aktifUrunler(["dokme", "mamul"]).filter((u) => u.ayniKodPaket || u.paketHedefId).map((u) => u.id)])]
     .map((id) => urunler.get(id)).filter(Boolean).sort((a, b) => a.ad.localeCompare(b.ad, "tr"));
-  if (!kaynaklar.length) { toast("Paket tanımı yok. \"Ürünler\" sekmesinden paket (alt kod) ekleyin ya da ürüne \"aynı koddan paketlenir\" deyin.", "error", 7000); return; }
+  // Birden çok üründen tek koda paketlenen hedefler (ör. 10 lokum çeşidi -> 0069)
+  const kaynaklariOf = (hid) => aktifUrunler(["dokme", "mamul"]).filter((u) => u.paketHedefId === hid).sort((a, b) => a.ad.localeCompare(b.ad, "tr"));
+  const topluHedefler = [...new Set(aktifUrunler(["dokme", "mamul"]).map((u) => u.paketHedefId).filter(Boolean))].map((id) => urunler.get(id)).filter(Boolean)
+    .sort((a, b) => a.ad.localeCompare(b.ad, "tr"));
+  if (!kaynaklar.length) { toast("Paketleme tanımı yok. \"Ürünler\" sekmesinde ürünün \"Paketlenince\" ayarını yapın.", "error", 7000); return; }
   const ambalajlar = aktifUrunler(["ambalaj"]);
   const { root, kapat } = modal(`<h3>Paketleme</h3>
     <div class="input-row">
-      <div class="field"><label>Neyi paketlediniz</label><select class="select" id="fKay">${secenek(kaynaklar)}</select></div>
+      <div class="field"><label>Neyi paketlediniz</label><select class="select" id="fKay">
+        ${topluHedefler.length ? `<optgroup label="Birden çok üründen tek koda">${topluHedefler.map((h) => `<option value="T:${h.id}">${kacisEt(h.ad)}${h.stokKodu ? " (" + kacisEt(h.stokKodu) + ")" : ""} ← ${kaynaklariOf(h.id).length} ürün</option>`).join("")}</optgroup>` : ""}
+        <optgroup label="Tek ürün">${secenek(kaynaklar)}</optgroup></select></div>
       <div class="field" id="kulAlan"><label>Kullanılan dökme (kg)</label><input class="input" id="fKul" inputmode="decimal" placeholder="Paketlerden hesaplanır" /></div>
     </div>
     <div id="paketler"></div>
@@ -409,9 +417,23 @@ function paketlemeFormu() {
   const kul = root.querySelector("#fKul");
   const altlar = (id) => paketler.filter((p) => p.kaynakId === id);
   // Aynı kod: alt kodu yok YA DA alt kodları (çeşitleri) olsa da stok/çıkış üst koddan (ör. tüm lokumlar 0069)
-  const hedefMi = () => { const k = urunler.get(root.querySelector("#fKay").value); return !!(k?.paketHedefId && urunler.get(k.paketHedefId)); };
-  const ayniKodMu = () => { const id = root.querySelector("#fKay").value; return !hedefMi() && (!!urunler.get(id)?.ayniKodPaket || !altlar(id).length); };
+  const topluId = () => { const v = root.querySelector("#fKay").value; return v.startsWith("T:") ? v.slice(2) : ""; };
+  const hedefMi = () => { if (topluId()) return false; const k = urunler.get(root.querySelector("#fKay").value); return !!(k?.paketHedefId && urunler.get(k.paketHedefId)); };
+  const ayniKodMu = () => { if (topluId()) return false; const id = root.querySelector("#fKay").value; return !hedefMi() && (!!urunler.get(id)?.ayniKodPaket || !altlar(id).length); };
   const hesap = () => {
+    if (topluId()) {   // tek ekranda: her kaynaktan kaç kg -> tek kod
+      const hd = urunler.get(topluId());
+      const kaynaklar_ = [];
+      root.querySelectorAll("[data-tkay]").forEach((i) => { const m = yuv(sayi(i.value)); if (m > 0) kaynaklar_.push({ urunId: i.dataset.tkay, kg: m }); });
+      const kg = yuv(kaynaklar_.reduce((t, x) => t + x.kg, 0));
+      const cik = root.querySelector("#tCik");
+      if (cik && !cik.dataset.elle) cik.value = kg ? sayiBicimle(kg) : "";
+      const cikKg = sayi(cik?.value);
+      const gr = Number(hd.gramaj) || 0, adet = cikKg > 0 && gr ? Math.round(cikKg / gr) : 0;
+      root.querySelector("#fFark").innerHTML = kg > 0 ? `${kaynaklar_.length} üründen toplam ${sayiBicimle(kg)} kg → <b>${kacisEt(hd.ad)}${hd.stokKodu ? " (" + kacisEt(hd.stokKodu) + ")" : ""}</b> ${sayiBicimle(cikKg)} kg${adet ? ` · ${sayiBicimle(adet)} paket` : ""}`
+        + (Math.abs(kg - cikKg) > 0.0005 ? ` · <b>fark ${sayiBicimle(yuv(kg - cikKg))} kg</b>` : "") : "Paketlenen ürünlerin kg'ını girin.";
+      return { paketKg: yuv(cikKg), k: kg, adet, hedefId: hd.id, kaynaklar_ };
+    }
     if (hedefMi()) {   // ör. Safran Antepli (dökme) paketlenince -> 0069 Lokum çeşitleri
       const kay = urunler.get(root.querySelector("#fKay").value), hd = urunler.get(kay.paketHedefId);
       const kg = sayi(root.querySelector("#hKg")?.value);
@@ -452,6 +474,18 @@ function paketlemeFormu() {
   const ciz = () => {
     const id = root.querySelector("#fKay").value, kay = urunler.get(id);
     kul.dataset.elle = ""; kul.value = "";
+    if (topluId()) {
+      const hd = urunler.get(topluId());
+      root.querySelector("#kulAlan").classList.add("u-hidden");
+      root.querySelector("#paketler").innerHTML = `<div class="u-text-soft" style="font-size:12.5px;margin-bottom:8px;">Paketlenen her ürünün kg'ını yazın; hepsi <b>${kacisEt(hd.ad)}${hd.stokKodu ? " (" + kacisEt(hd.stokKodu) + ")" : ""}</b> stoğuna girer. Boş bırakılan düşmez.</div>` +
+        kaynaklariOf(hd.id).map((u) => `<div class="cikti-satir"><span>${kacisEt(u.ad)} <span class="u-text-soft" style="font-size:12px">${u.stokKodu ? kacisEt(u.stokKodu) + " · " : ""}stok ${sayiBicimle(stokSonu($("gun").value || bugun()).get(u.id) || 0)} kg</span></span>
+          <input class="input" data-tkay="${u.id}" inputmode="decimal" placeholder="kg" /></div>`).join("") +
+        `<div class="cikti-satir" style="margin-top:8px;border-top:1px solid var(--color-border);padding-top:8px;"><b>${kacisEt(hd.ad)} girişi (kg)</b><input class="input" id="tCik" inputmode="decimal" placeholder="Toplam" /></div>`;
+      root.querySelectorAll("[data-tkay]").forEach((i) => i.addEventListener("input", hesap));
+      root.querySelector("#tCik").addEventListener("input", (e) => { e.target.dataset.elle = e.target.value ? "1" : ""; hesap(); });
+      hesap();
+      return;
+    }
     if (hedefMi()) {
       const hd = urunler.get(kay.paketHedefId);
       root.querySelector("#kulAlan").classList.add("u-hidden");
@@ -500,11 +534,20 @@ function paketlemeFormu() {
   root.querySelector("#fKay").onchange = ciz;
   ciz();
   root.querySelector("#fKaydet").onclick = () => {
-    const { paketKg, k, adet, cesitler, hedefId } = hesap(), kaynakId = root.querySelector("#fKay").value;
+    const { paketKg, k, adet, cesitler, hedefId, kaynaklar_ } = hesap(), kaynakId = root.querySelector("#fKay").value;
     const satirlar = [];
     const amb = root.querySelector("#fAmb")?.value, ambA = Math.round(sayi(root.querySelector("#fAmbAdet")?.value));
     const ambSatir = amb && ambA > 0 ? [{ urunId: amb, miktar: -ambA, rol: "ambalaj" }] : [];
     const not = root.querySelector("#fNot").value.trim();
+    if (topluId()) {
+      if (!kaynaklar_.length || !(paketKg > 0)) { toast("Paketlenen ürünlerin kg'ını girin.", "error"); return; }
+      const hd = urunler.get(hedefId);
+      const cikMiktar = birimOf(hd) === "adet" ? Math.round(paketKg / (Number(hd.gramaj) || 1)) : paketKg;
+      kaydet({ tip: "paketleme", aciklama: not,
+        satirlar: [...kaynaklar_.map((x) => ({ urunId: x.urunId, miktar: -x.kg, rol: "girdi" })), { urunId: hedefId, miktar: cikMiktar, rol: "cikti", ...(adet ? { adet } : {}) }, ...ambSatir],
+        ozet: { toplu: true, kaynakId: hedefId, hedefId, kaynaklar: kaynaklar_, kullanilan: k, paketKg, fark: yuv(k - paketKg), adet } }, kapat);
+      return;
+    }
     if (hedefMi()) {
       if (!(k > 0) || !(paketKg > 0)) { toast("Paketlenen kg'ı girin.", "error"); return; }
       const hd = urunler.get(hedefId);
@@ -619,7 +662,8 @@ function raporVerisi() {
     } else if (h.tip === "paketleme") {
       const o = h.ozet || {}, x = g(paket, o.kaynakId, () => ({ kul: 0, paketKg: 0, paketler: new Map() }));
       x.kul += o.kullanilan || 0; x.paketKg += o.paketKg || 0;
-      if (o.ayniKod) {
+      if (o.toplu) (o.kaynaklar || []).forEach((k) => x.paketler.set("src:" + k.urunId, (x.paketler.get("src:" + k.urunId) || 0) + k.kg));
+      else if (o.ayniKod) {
         const cs = o.cesitler || [], cesitsiz = (o.paketKg || 0) - cs.reduce((t, c) => t + (c.kg || 0), 0);
         cs.forEach((c) => x.paketler.set("ayni:" + c.urunId, (x.paketler.get("ayni:" + c.urunId) || 0) + c.kg));
         if (cesitsiz > 0.0005) x.paketler.set("__ayni", (x.paketler.get("__ayni") || 0) + cesitsiz);
@@ -672,8 +716,8 @@ function raporCiz() {
   }).join("") || '<tr><td colspan="7" class="u-text-soft">Bu aralıkta üretim yok.</td></tr>';
   $("rUretimNot").textContent = r.eskiGun ? `${r.eskiGun} gün eski föyden alındı; o günlerde tuz ayrı yazılmadığı için tuzlu ürünlerde fire düşük ya da eksi görünebilir.` : "";
   let pKg = 0, pAdet = 0;
-  const pAd = (pid) => (pid === "__ayni" ? "aynı koddan paketlendi" : pid.startsWith("ayni:") ? ad(pid.slice(5)) + " <small>(çeşit)</small>" : ad(pid));
-  const pBirim = (pid) => (pid === "__ayni" || pid.startsWith("ayni:") ? "kg" : birimOf(urunler.get(pid)));
+  const pAd = (pid) => (pid === "__ayni" ? "aynı koddan paketlendi" : pid.startsWith("ayni:") ? ad(pid.slice(5)) + " <small>(çeşit)</small>" : pid.startsWith("src:") ? ad(pid.slice(4)) + " <small>(paketlenen)</small>" : ad(pid));
+  const pBirim = (pid) => (pid === "__ayni" || pid.startsWith("ayni:") || pid.startsWith("src:") ? "kg" : birimOf(urunler.get(pid)));
   for (const x of r.paket.values()) { pKg += x.paketKg; pAdet += x.adet || 0; }
   $("rPaket").innerHTML = [...r.paket].map(([id, x]) => `<tr><td><b>${ad(id)}</b></td><td></td><td class="sayi-h">${sayiBicimle(x.kul)}</td><td class="sayi-h">${sayiBicimle(x.paketKg)}</td><td class="sayi-h">${sayiBicimle(yuv(x.kul - x.paketKg))}</td></tr>` +
     [...x.paketler].map(([pid, a]) => `<tr class="alt-urun"><td>→ ${pAd(pid)}</td><td class="sayi-h">${sayiBicimle(a)} ${pBirim(pid)}</td><td></td><td></td><td></td></tr>`).join("")).join("")
@@ -702,8 +746,8 @@ $("raporExcel").onclick = () => {
     [...r.uretim].map(([id, x]) => { const f = yuv(x.kul + x.tuz - x.cikan); return [ad(id), yuv(x.kul), yuv(x.tuz), yuv(x.cikan), f, x.kul + x.tuz ? yuv(f / (x.kul + x.tuz) * 100) : 0, x.gunler.size]; }));
   sayfa("Paketleme", ["Kaynak", "Paket", "Miktar", "Birim", "Kullanılan (kg)", "Paketlenen (kg)", "Paket adedi"],
     [...r.paket].flatMap(([id, x]) => [[ad(id), "", "", "", yuv(x.kul), yuv(x.paketKg), x.adet || ""],
-      ...[...x.paketler].map(([p, a]) => ["", p === "__ayni" ? "aynı koddan paketlendi" : p.startsWith("ayni:") ? ad(p.slice(5)) + " (çeşit)" : ad(p), yuv(a),
-        p === "__ayni" || p.startsWith("ayni:") ? "kg" : birimOf(urunler.get(p)), "", "", ""])]));
+      ...[...x.paketler].map(([p, a]) => ["", p === "__ayni" ? "aynı koddan paketlendi" : p.startsWith("ayni:") ? ad(p.slice(5)) + " (çeşit)" : p.startsWith("src:") ? "← " + ad(p.slice(4)) : ad(p), yuv(a),
+        p === "__ayni" || p.startsWith("ayni:") || p.startsWith("src:") ? "kg" : birimOf(urunler.get(p)), "", "", ""])]));
   sayfa("Sevk", ["Hedef", "Ürün", "Miktar", "Birim"], [...r.sevk.values()].map((x) => [x.hedef, ad(x.urunId), yuv(x.m), birimOf(urunler.get(x.urunId))]));
   sayfa("Giriş", ["Ürün", "Miktar", "Birim", "Tedarikçi"], [...r.giris].map(([id, x]) => [ad(id), yuv(x.m), birimOf(urunler.get(id)), [...x.ted].join(", ")]));
   XLSX.writeFile(wb, `fabrika_rapor_${r.bas}_${r.bit}.xlsx`);
@@ -755,6 +799,16 @@ function urunFormu(u) {
         <option value="kg" ${(u.birim || "kg") === "kg" ? "selected" : ""}>kg (Mikro'da kg tutuluyor)</option><option value="adet" ${u.birim === "adet" ? "selected" : ""}>adet</option></select></div>
       <div class="field"><label>1 paket kaç gram</label><input class="input" id="uGram" inputmode="decimal" value="${u.gramaj ? yuv(u.gramaj * 1000) : ""}" placeholder="Örn. 250" /></div>
     </div>
+    <div class="field t-paket">
+      <label>Hangi ürünler paketlenince bu koda girer <span class="u-text-soft">(ör. tüm lokum çeşitleri → 0069)</span></label>
+      <input class="input" id="uKayAra" placeholder="Ara…" style="margin-bottom:6px;" />
+      <div id="uKayListe" style="max-height:200px;overflow:auto;border:1px solid var(--color-border);border-radius:8px;padding:6px 10px;">
+        ${[...urunler.values()].filter((x) => ["dokme", "mamul"].includes(x.tur)).sort((a, b) => a.ad.localeCompare(b.ad, "tr")).map((x) =>
+          `<label data-ara="${kacisEt(norm(x.ad + " " + (x.stokKodu || "")))}" style="display:flex;gap:8px;align-items:center;font-size:13.5px;padding:3px 0;">
+            <input type="checkbox" data-kay-sec="${x.id}" ${u.id && x.paketHedefId === u.id ? "checked" : ""} /> ${kacisEt(x.ad)}
+            <span class="u-text-soft" style="font-size:11.5px">${kacisEt(x.stokKodu || "")}${x.paketHedefId && x.paketHedefId !== u.id ? " · şu an → " + kacisEt(urunler.get(x.paketHedefId)?.ad || "") : ""}</span></label>`).join("")}
+      </div>
+    </div>
     <div class="input-row t-ayni">
       <div class="field"><label>Paketlenince</label><select class="select" id="uPk">
         <option value="">Paketlenmez / tanımsız</option>
@@ -778,6 +832,7 @@ function urunFormu(u) {
   };
   root.querySelector("#uTur").onchange = turGoster;
   root.querySelector("#uPk").onchange = turGoster;
+  root.querySelector("#uKayAra").oninput = (e) => { const q = norm(e.target.value); root.querySelectorAll("#uKayListe [data-ara]").forEach((l) => { l.style.display = !q || l.dataset.ara.includes(q) ? "" : "none"; }); };
   turGoster();
   root.querySelector("#uSil")?.addEventListener("click", async () => {
     if (!(await onayIste({ baslik: "Ürünü sil", metin: `${kacisEt(u.ad)} silinsin mi?`, onayMetni: "Sil", tehlikeli: true }))) return;
@@ -805,8 +860,18 @@ function urunFormu(u) {
       if (veri.birim === "adet" && !(veri.gramaj > 0)) { toast("Adet tutulan pakette gramaj gerekli.", "error"); return; }
     }
     try {
-      if (yeni) await setDoc(doc(db, K_URUN, slug(adi) || ("u-" + Date.now())), { ...veri, olusturma: serverTimestamp() });
-      else await updateDoc(doc(db, K_URUN, u.id), veri);
+      const id = yeni ? (slug(adi) || ("u-" + Date.now())) : u.id;
+      const b = writeBatch(db);
+      if (yeni) b.set(doc(db, K_URUN, id), { ...veri, olusturma: serverTimestamp() });
+      else b.update(doc(db, K_URUN, id), veri);
+      if (tur === "paket") {   // bu koda paketlenen ürünler
+        root.querySelectorAll("[data-kay-sec]").forEach((c) => {
+          const x = urunler.get(c.dataset.kaySec);
+          if (c.checked && x.paketHedefId !== id) b.update(doc(db, K_URUN, x.id), { paketHedefId: id, ayniKodPaket: false });
+          if (!c.checked && x.paketHedefId === id) b.update(doc(db, K_URUN, x.id), { paketHedefId: "" });
+        });
+      }
+      await b.commit();
       kapat(); toast("Kaydedildi.", "success");
     } catch (e) { toast(e.code || e.message, "error"); }
   };
@@ -1063,7 +1128,9 @@ function ciktiCiz() {
       fire = `${sayiBicimle(o.fire)} kg<br><small>%${sayiBicimle(o.firePct)}</small>`;
     } else if (h.tip === "paketleme") {
       const o = h.ozet || {};
-      detay = o.ayniKod
+      detay = o.toplu
+        ? `<b>${ad(o.hedefId)} ${sayiBicimle(o.paketKg)} kg</b><br><small>${(o.kaynakId && o.kaynaklar || []).map((x) => `${ad(x.urunId)} ${sayiBicimle(x.kg)} kg`).join(" · ")}</small>`
+        : o.ayniKod
         ? `${ad(o.kaynakId)} <b>${sayiBicimle(o.paketKg)} kg</b> paketlendi${o.adet ? ` (${sayiBicimle(o.adet)} paket)` : ""}${o.cesitler?.length ? "<br><small>" + o.cesitler.map((c) => `${ad(c.urunId)} ${sayiBicimle(c.kg)} kg${c.adet ? " (" + sayiBicimle(c.adet) + " pk)" : ""}`).join(" · ") + "</small>" : ""} <small>· stok üst kodda kalır</small>`
         : `${ad(o.kaynakId)} → ${sat.filter((s) => s.rol === "cikti").map((s) => `${ad(s.urunId)} <b>${sayiBicimle(s.miktar)} ${birimOf(urunler.get(s.urunId))}</b>${s.adet ? ` (${sayiBicimle(s.adet)} paket)` : ""}`).join(", ")}`
         + sat.filter((s) => s.rol === "ambalaj").map((s) => `<br><small>${ad(s.urunId)}: ${sayiBicimle(-s.miktar)} adet</small>`).join("");
