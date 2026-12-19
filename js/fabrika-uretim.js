@@ -345,18 +345,24 @@ function uretimFormu() {
   const ciz = () => {
     const cigId = root.querySelector("#fCig").value;
     const mamuller = aktifUrunler(["mamul"]).filter((m) => m.cigId === cigId);
-    root.querySelector("#ciktilar").innerHTML = mamuller.map((m) => {
-      const koli = m.koliId ? urunler.get(m.koliId) : null;
-      return `<div class="cikti-satir"><span>${kacisEt(m.ad)}</span><input class="input" data-mamul="${m.id}" inputmode="decimal" placeholder="0" /></div>
-        ${koli ? `<div class="cikti-satir" style="font-size:12.5px;color:var(--color-ink-soft);"><span>↳ ${kacisEt(koli.ad)} (adet)${m.koliOtomatik ? " · otomatik" : ""}</span>
-          <input class="input" data-koli="${m.id}" inputmode="numeric" placeholder="0" /></div>` : ""}`;
-    }).join("") || '<div class="u-text-soft" style="font-size:13px;">Bu çiğe bağlı mamul yok. "Ürünler" sekmesinden tanımlayın.</div>';
-    root.querySelectorAll("[data-mamul]").forEach((i) => i.addEventListener("input", () => {
-      const m = urunler.get(i.dataset.mamul), k = root.querySelector(`[data-koli="${i.dataset.mamul}"]`);
-      if (k && m.koliOtomatik && !k.dataset.elle) k.value = sayi(i.value) > 0 ? Math.ceil(sayi(i.value) / (Number(m.koliKg) || 1)) : "";
-      fireYaz();
-    }));
-    root.querySelectorAll("[data-koli]").forEach((k) => k.addEventListener("input", () => { k.dataset.elle = "1"; }));
+    const ambalajlar = aktifUrunler(["ambalaj"]);
+    // Her mamulün altında koli: ürüne bağlı koli seçili gelir (yoksa burada seçilebilir); adet kg'dan hesaplanır
+    root.querySelector("#ciktilar").innerHTML = mamuller.map((m) => `
+      <div class="cikti-satir"><span>${kacisEt(m.ad)}</span><input class="input" data-mamul="${m.id}" inputmode="decimal" placeholder="0" /></div>
+      <div class="cikti-satir" style="grid-template-columns:1fr 150px;font-size:12.5px;color:var(--color-ink-soft);margin-top:-4px;">
+        <select class="select" data-koli-sec="${m.id}" style="font-size:12.5px;padding:6px 8px;"><option value="">↳ Koli kullanılmadı</option>${ambalajlar.map((a) => `<option value="${a.id}" ${a.id === m.koliId && m.koliOtomatik ? "selected" : ""}>↳ ${kacisEt(a.ad)}</option>`).join("")}</select>
+        <input class="input" data-koli="${m.id}" inputmode="numeric" placeholder="koli adet" /></div>`).join("")
+      || '<div class="u-text-soft" style="font-size:13px;">Bu çiğe bağlı mamul yok. "Ürünler" sekmesinden tanımlayın.</div>';
+    const koliKgOf = (m, koliId) => (koliId && koliId === m.koliId && Number(m.koliKg)) || (() => { const x = String(urunler.get(koliId)?.ad || "").match(/(\d+(?:[.,]\d+)?)\s*kg/i); return x ? sayi(x[1]) : 0; })();
+    const koliHesapla = (mid) => {
+      const m = urunler.get(mid), i = root.querySelector(`[data-mamul="${mid}"]`), k = root.querySelector(`[data-koli="${mid}"]`), sec = root.querySelector(`[data-koli-sec="${mid}"]`).value;
+      if (k.dataset.elle) return;
+      const kk = koliKgOf(m, sec);
+      k.value = sec && kk && sayi(i.value) > 0 ? Math.ceil(sayi(i.value) / kk) : "";
+    };
+    root.querySelectorAll("[data-mamul]").forEach((i) => i.addEventListener("input", () => { koliHesapla(i.dataset.mamul); fireYaz(); }));
+    root.querySelectorAll("[data-koli-sec]").forEach((s_) => s_.addEventListener("change", () => { root.querySelector(`[data-koli="${s_.dataset.koliSec}"]`).dataset.elle = ""; koliHesapla(s_.dataset.koliSec); }));
+    root.querySelectorAll("[data-koli]").forEach((k) => k.addEventListener("input", () => { k.dataset.elle = k.value ? "1" : ""; }));
     fireYaz();
   };
   const hesap = () => {
@@ -383,8 +389,8 @@ function uretimFormu() {
     if (tuz && h.tz > 0) satirlar.push({ urunId: tuz.id, miktar: -h.tz, rol: "tuz" });
     root.querySelectorAll("[data-mamul]").forEach((i) => {
       const m = sayi(i.value); if (m > 0) satirlar.push({ urunId: i.dataset.mamul, miktar: m, rol: "cikti" });
-      const k = root.querySelector(`[data-koli="${i.dataset.mamul}"]`);
-      if (k && sayi(k.value) > 0) satirlar.push({ urunId: urunler.get(i.dataset.mamul).koliId, miktar: -Math.round(sayi(k.value)), rol: "ambalaj" });
+      const k = root.querySelector(`[data-koli="${i.dataset.mamul}"]`), koliId = root.querySelector(`[data-koli-sec="${i.dataset.mamul}"]`)?.value;
+      if (k && koliId && sayi(k.value) > 0) satirlar.push({ urunId: koliId, miktar: -Math.round(sayi(k.value)), rol: "ambalaj" });
     });
     kaydet({ tip: "uretim", aciklama: root.querySelector("#fNot").value.trim(), satirlar,
       ozet: { cigId, kullanilan: h.kul, tuz: h.tz, cikan: yuv(h.cikan), fire: h.fire, firePct: h.pct } }, kapat);
