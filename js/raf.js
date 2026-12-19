@@ -99,6 +99,9 @@ function kalemGruplari(kalemler) {
 const grupUyeleri = (rafId, kalem) => kalem?.paletGrup
   ? (rafKalemleriMap.get(rafId) || []).filter((k) => k.paletGrup === kalem.paletGrup) : [kalem];
 
+/* Orta alan: B2–C1 arasında koridor zemini; raf/kat/bölme yok */
+const zeminMi = (raf) => /ORTA/i.test(String(raf?.ad || "").toLocaleUpperCase("tr"));
+
 function kalemSatiri(k, raf, grupta) {
   return `
               <div class="kalem-satir" data-kalem="${k.id}" data-raf="${raf.id}">
@@ -106,7 +109,7 @@ function kalemSatiri(k, raf, grupta) {
                   <div style="font-weight:600;">${kacisEt(k.ad)}</div>
                   <div style="font-size:11px;color:var(--color-ink-soft);">
                     ${k.stokKodu ? `<span class="cell-code">${kacisEt(k.stokKodu)}</span> · ` : ""}
-                    ${grupta ? "" : (k.kat ? `Kat ${k.kat} / Böl.${k.bolme}` : '<span style="color:#F59E0B;">⚠ Kat/bölme belirsiz</span>')}
+                    ${grupta ? "" : zeminMi(raf) ? "Zemin" : (k.kat ? `Kat ${k.kat} / Böl.${k.bolme}` : '<span style="color:#F59E0B;">⚠ Kat/bölme belirsiz</span>')}
                     ${k.cari ? ` · ${kacisEt(k.cari)}` : ""}
                     ${k.skt ? ` · SKT: ${k.skt}` : ""}
                   </div>
@@ -372,7 +375,7 @@ function urunEkleModalAc(rafId) {
           <div class="field"><label>Birim</label><input class="input" id="ueBirim" value="KG" placeholder="KG, Adet…" /></div>
           <div class="field"><label>Palet Sayısı</label><input class="input" type="number" id="uePalet" placeholder="0" min="0" /></div>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <div style="display:${zeminMi(rafListesi.find((r) => r.id === rafId)) ? "none" : "grid"};grid-template-columns:1fr 1fr;gap:8px;">
           <div class="field"><label>Kat</label><input class="input" type="number" id="ueKat" placeholder="1" min="1" /></div>
           <div class="field"><label>Bölme</label><input class="input" type="number" id="ueBolme" placeholder="1" min="1" /></div>
         </div>

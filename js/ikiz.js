@@ -26,8 +26,6 @@ const RACKS = [
   { id: "D2", bays: 10, bw: 3.25, lv: [170, 170, 170, 300] },
   { id: "E1", bays: 10, bw: 3.30, lv: [220, 200, 300] },
   { id: "E2", bays: 11, bw: 3.30, lv: [150, 250, 250] },
-  // Orta raf: normal stok rafı. Ölçüsü Raflar ekranındaki kat/bölme sayısından alınır (yoksa 12 bölme × 3 kat).
-  { id: "ORTA", bays: 12, bw: 33 / 12, lv: [170, 170, 170], ad: "Orta raf" }
 ].map((r) => ({ ...r, z: SIRA_Z[r.id], face: SIRA_YUZ[r.id] }));
 const DEPO_BOY = 37;   // raf sıralarının boyu (m)
 const PCOL = ["#2f7ed8", "#8e44ad", "#16a085", "#c0392b", "#d35400", "#2c3e50", "#27ae60", "#b8860b", "#7f8c8d", "#e84393"];
@@ -50,6 +48,11 @@ function rafYuvalari(r) {
   }
 }
 RACKS.forEach(rafYuvalari);
+/* Orta alan: B2 ile C1 arasında koridor boyunca ZEMİN (raf, kat, bölme yok). Fazla ürün paletle yere konur.
+   Raflar ekranındaki "ORTA ..." kaydının ürünleri burada sırayla dizilir; kat/bölme dikkate alınmaz. */
+const ORTA_N = 30;
+const ORTA_ALAN = { id: "ORTA", alan: true, ad: "Orta alan", bays: ORTA_N, z: SIRA_Z.ORTA, face: 1, len: 33 };
+for (let k = 0; k < ORTA_N; k++) slots.push({ r: ORTA_ALAN, b: k, l: 0, k: 0, levelCm: 999, pick: false, x: 33 / ORTA_N * (k + 0.5), y: 0, z: ORTA_ALAN.z, pal: null });
 /* rafsız toplama şeritleri */
 const FL_N = 30, FL_W = 1.1, FL_X = 0;
 const FLOORS = ["A1", "A2", "B1", "B2", "C1", "C2"]
@@ -67,7 +70,7 @@ zeminYuvalari();
 /* Reyon numaraları: X1 sırası 1'den başlar; X2 sırası (E2 hariç) X1'in bittiği yerden devam eder
    ve koridorda geri dönerek (arkadan öne) ilerler. */
 const DEVAM_EDEN = { A2: "A1", B2: "B1", C2: "C1", D2: "D1" };
-const slotAdi = (s) => s.r.floor ? `${s.r.id} · Yer ${s.b + 1} (toplama)` : `${s.r.ad || s.r.id} · Bölme ${s.b + 1} · Kat ${s.l + 1} · Yer ${s.k + 1}` + (s.pick ? " (taban / toplama)" : "");
+const slotAdi = (s) => s.r.alan ? `Orta alan (zemin) · Yer ${s.b + 1}` : s.r.floor ? `${s.r.id} · Yer ${s.b + 1} (toplama)` : `${s.r.ad || s.r.id} · Bölme ${s.b + 1} · Kat ${s.l + 1} · Yer ${s.k + 1}` + (s.pick ? " (taban / toplama)" : "");
 const yuvaBul = (rid, b, l) => slots.filter((s) => s.r.id === rid && s.b === b && s.l === l);
 
 /* ---------------- Sahne ---------------- */
@@ -103,6 +106,7 @@ function rafCiz(r) {
 RACKS.forEach(rafCiz);
 const ZONES = [
   ...FLOORS.map((f) => ({ id: f.id, name: f.id, css: "#d4a900", x: f.x0, z: f.z0, w: f.w, d: f.d, floor: true })),
+  { id: "ORTA", name: "Orta alan", css: "#d4a900", x: 0, z: SIRA_Z.ORTA - 0.6, w: 33, d: 1.2, floor: true },
   { id: "yapma", name: "Paletleme alanı", css: "#8e44ad", x: -8.5, z: -0.8, w: 7, d: 11.8 },
   { id: "hazir", name: "Palet koyma alanı", css: "#1f9d55", x: -8.5, z: 20, w: 7, d: 8.3 },
   { id: "ofis", name: "Ofis katı", css: "#64748b", x: 38, z: 3, w: 9, d: 11, sabit: true },
@@ -174,14 +178,6 @@ async function yukle() {
       return { id: d.id, ...d.data(), kalemler: k.docs.map((x) => ({ id: x.id, ...x.data() })).filter((x) => (Number(x.miktar) || 0) > 0 || (Number(x.palet) || 0) > 0) };
     }));
     gozler = gs.docs.map((d) => ({ id: d.id, ...d.data() }));
-    // Orta raf ölçüsü: Raflar ekranındaki kat / bölme sayısı
-    const ortaKayit = raflar.find((r) => RAF_ID(r.ad) === "ORTA");
-    const orta = RACKS.find((r) => r.id === "ORTA");
-    const bolme = Number(ortaKayit?.bolme) || 0, kat = Number(ortaKayit?.kat) || 0;
-    if (bolme > 0 && kat > 0 && (bolme !== orta.bays || kat !== orta.lv.length)) {
-      orta.bays = Math.min(bolme, 80); orta.bw = 33 / orta.bays; orta.lv = Array(Math.min(kat, 8)).fill(Math.max(60, Math.round(510 / Math.min(kat, 8))));
-      rafYuvalari(orta); rafCiz(orta);
-    }
     $("uyari").classList.add("hidden");
     yerlestir();
   } catch (e) {
@@ -220,7 +216,9 @@ function yerlestir() {
     let s = null;
     const geri = !!DEVAM_EDEN[yr.id];
     const f = FLOORS.find((x) => x.id === yr.id);
-    if (f) {
+    if (yr.id === "ORTA") {
+      s = slots.find((x) => x.r === ORTA_ALAN && x.b === yr.yer - 1 && !x.pal) || slots.find((x) => x.r === ORTA_ALAN && !x.pal);
+    } else if (f) {
       const b = geri ? f.bays - yr.yer : yr.yer - 1;
       s = yuvaBul(yr.id, b, 0).find((x) => !x.pal);
     } else {
@@ -259,14 +257,15 @@ function yerlestir() {
         iade: !!k.iade, raf: r.ad, h: 150, fill: 1 };
       if (!rid) { yersiz.push({ ...pal, neden: `${r.ad} rafı sahnede yok` }); continue; }
       const adet = Math.max(1, Math.min(3, pal.palet || 1));
-      // Kat/bölme girilmemişse rafın ilk boş yerine konur (orta raf gibi koli/kutu raflarında sık)
-      const rack = RACKS.find((x) => x.id === rid);
-      const bos = k.kat && k.bolme ? yuvaBul(rid, k.bolme - 1, k.kat - 1).filter((x) => !x.pal)
-        : slots.filter((x) => x.r === rack && !x.pal).slice(0, 1);
-      if (!k.kat || !k.bolme) pal.not = [pal.not, "Kat/bölme girilmemiş"].filter(Boolean).join(" · ");
+      // Orta alan zemin: kat/bölme yok, ürünler koridor boyunca sırayla. Diğer raflarda kat/bölme girilmemişse ilk boş yer.
+      const zemin = rid === "ORTA";
+      const rack = zemin ? ORTA_ALAN : RACKS.find((x) => x.id === rid);
+      const bos = !zemin && k.kat && k.bolme ? yuvaBul(rid, k.bolme - 1, k.kat - 1).filter((x) => !x.pal)
+        : slots.filter((x) => x.r === rack && !x.pal).slice(0, zemin ? adet : 1);
+      if (!zemin && (!k.kat || !k.bolme)) pal.not = [pal.not, "Kat/bölme girilmemiş"].filter(Boolean).join(" · ");
       if (!bos.length) {
         // Göz dolu: aynı bölmede çok ürün var (palet değil koli/kutu). Ürün o gözün paletine eklenir, kaybolmaz.
-        const ayniGoz = k.kat && k.bolme ? yuvaBul(rid, k.bolme - 1, k.kat - 1).find((x) => x.pal) : slots.filter((x) => x.r === rack && x.pal).pop();
+        const ayniGoz = !zemin && k.kat && k.bolme ? yuvaBul(rid, k.bolme - 1, k.kat - 1).find((x) => x.pal) : slots.filter((x) => x.r === rack && x.pal).pop();
         if (ayniGoz) {
           (ayniGoz.pal.ekUrunler = ayniGoz.pal.ekUrunler || []).push({ kod: pal.kod, ad: pal.ad, miktar: pal.miktar, birim: pal.birim, skt: pal.skt });
           ayniGoz.pal.karisik = true;
@@ -373,7 +372,7 @@ function ozet() {
   const k = [["Raf yeri", rs.length, ""], ["Dolu", `%${rs.length ? Math.round(rf / rs.length * 100) : 0}`, ""], ["Boş yer", rs.length - rf, ""], ["İkmal gerekli", ikmal.length + " göz", "p"],
     ["SKT ≤ 30 gün", skt + " palet", "a"], ["Paletleniyor", Z("yapma").n, ""], ["Sevke hazır", Z("hazir").n, ""]];
   $("kpis").innerHTML = k.map(([a, b, c]) => `<div class="kpi ${c}"><b>${b}</b><span>${a}</span></div>`).join("");
-  $("fill").innerHTML = RACKS.map((r) => {
+  $("fill").innerHTML = [...RACKS, ORTA_ALAN].map((r) => {
     const ss = slots.filter((s) => s.r === r && !s.pick), f = ss.filter((s) => s.pal).length, pc = ss.length ? Math.round(f / ss.length * 100) : 0;
     return `<div class="brow"><b>${r.ad || r.id}</b><span>${f}/${ss.length} yer · %${pc}</span></div><div class="bar"><div style="width:${pc}%"></div></div>`;
   }).join("");
