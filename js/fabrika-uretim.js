@@ -109,6 +109,13 @@ function stokSonu(gun, ek = []) {   // gün sonu (+ kaydedilmemiş ek satırlar)
 const gunKapali = (g) => !!gunler.get(g)?.kapali;
 /* Üst kodu "aynı koddan" olan çeşit (ör. Güllü Lokum, stok 0069'da): ayrı stok tutmaz */
 const stoksuzCesit = () => false;   // (eski deneme; kullanılmıyor)
+/* Mamulün ambalaj malzemeleri: [{id, kg}] — "kg" = 1 adet kaç kg ürün için (koli 10 kg -> 10).
+   Eski kartlarda tek koli alanı (koliId/koliKg) varsa o kullanılır. Kavrulunca hemen kolilenen
+   ürünlerde (fıstık, kaju) hepsi üretimde kendiliğinden düşer. */
+const ambalajlariOf = (m) => {
+  const l = Array.isArray(m?.ambalajlar) && m.ambalajlar.length ? m.ambalajlar : (m?.koliId ? [{ id: m.koliId, kg: Number(m.koliKg) || 0 }] : []);
+  return l.filter((a) => a.id && urunler.get(a.id));
+};
 const aktifUrunler = (turlar, cesitDahil = false) => [...urunler.values()].filter((u) => u.aktif !== false && (!turlar || turlar.includes(u.tur)) && (cesitDahil || !stoksuzCesit(u)))
   .sort((a, b) => (a.sira ?? 999) - (b.sira ?? 999) || a.ad.localeCompare(b.ad, "tr"));
 
@@ -346,23 +353,28 @@ function uretimFormu() {
     const cigId = root.querySelector("#fCig").value;
     const mamuller = aktifUrunler(["mamul"]).filter((m) => m.cigId === cigId);
     const ambalajlar = aktifUrunler(["ambalaj"]);
-    // Her mamulün altında koli: ürüne bağlı koli seçili gelir (yoksa burada seçilebilir); adet kg'dan hesaplanır
+    // Her mamulün altında ambalaj malzemeleri (ürün kartındaki liste) otomatik hesaplanır; adet elle düzeltilebilir.
+    // Kartta tanımlı olmayan bir ambalaj kullanıldıysa "+ diğer" satırından seçilir.
+    const amb = (m, a, i) => `<div class="cikti-satir" style="grid-template-columns:1fr 150px;font-size:12.5px;color:var(--color-ink-soft);margin-top:-4px;">
+        <span>↳ ${kacisEt(urunler.get(a.id).ad)} <span style="font-size:11px">(${a.kg ? sayiBicimle(a.kg) + " kg başına 1" : "adet elle"})</span></span>
+        <input class="input" data-amb="${m.id}" data-amb-id="${a.id}" data-amb-kg="${a.kg || 0}" inputmode="numeric" placeholder="adet" /></div>`;
     root.querySelector("#ciktilar").innerHTML = mamuller.map((m) => `
       <div class="cikti-satir"><span>${kacisEt(m.ad)}</span><input class="input" data-mamul="${m.id}" inputmode="decimal" placeholder="0" /></div>
-      <div class="cikti-satir" style="grid-template-columns:1fr 150px;font-size:12.5px;color:var(--color-ink-soft);margin-top:-4px;">
-        <select class="select" data-koli-sec="${m.id}" style="font-size:12.5px;padding:6px 8px;"><option value="">↳ Koli kullanılmadı</option>${ambalajlar.map((a) => `<option value="${a.id}" ${a.id === m.koliId && m.koliOtomatik ? "selected" : ""}>↳ ${kacisEt(a.ad)}</option>`).join("")}</select>
-        <input class="input" data-koli="${m.id}" inputmode="numeric" placeholder="koli adet" /></div>`).join("")
+      ${ambalajlariOf(m).map((a, i) => amb(m, a, i)).join("")}
+      <div class="cikti-satir" style="grid-template-columns:1fr 150px;font-size:12px;margin-top:-4px;">
+        <select class="select" data-diger-sec="${m.id}" style="font-size:12px;padding:5px 8px;"><option value="">↳ + diğer ambalaj (isteğe bağlı)</option>${ambalajlar.filter((a) => !ambalajlariOf(m).some((x) => x.id === a.id)).map((a) => `<option value="${a.id}">↳ ${kacisEt(a.ad)}</option>`).join("")}</select>
+        <input class="input" data-diger="${m.id}" inputmode="numeric" placeholder="adet" /></div>`).join("")
       || '<div class="u-text-soft" style="font-size:13px;">Bu çiğe bağlı mamul yok. "Ürünler" sekmesinden tanımlayın.</div>';
-    const koliKgOf = (m, koliId) => (koliId && koliId === m.koliId && Number(m.koliKg)) || (() => { const x = String(urunler.get(koliId)?.ad || "").match(/(\d+(?:[.,]\d+)?)\s*kg/i); return x ? sayi(x[1]) : 0; })();
-    const koliHesapla = (mid) => {
-      const m = urunler.get(mid), i = root.querySelector(`[data-mamul="${mid}"]`), k = root.querySelector(`[data-koli="${mid}"]`), sec = root.querySelector(`[data-koli-sec="${mid}"]`).value;
-      if (k.dataset.elle) return;
-      const kk = koliKgOf(m, sec);
-      k.value = sec && kk && sayi(i.value) > 0 ? Math.ceil(sayi(i.value) / kk) : "";
+    const ambHesapla = (mid) => {
+      const kg = sayi(root.querySelector(`[data-mamul="${mid}"]`).value);
+      root.querySelectorAll(`[data-amb="${mid}"]`).forEach((k) => {
+        if (k.dataset.elle) return;
+        const per = Number(k.dataset.ambKg) || 0;
+        k.value = per && kg > 0 ? Math.ceil(yuv(kg / per)) : "";
+      });
     };
-    root.querySelectorAll("[data-mamul]").forEach((i) => i.addEventListener("input", () => { koliHesapla(i.dataset.mamul); fireYaz(); }));
-    root.querySelectorAll("[data-koli-sec]").forEach((s_) => s_.addEventListener("change", () => { root.querySelector(`[data-koli="${s_.dataset.koliSec}"]`).dataset.elle = ""; koliHesapla(s_.dataset.koliSec); }));
-    root.querySelectorAll("[data-koli]").forEach((k) => k.addEventListener("input", () => { k.dataset.elle = k.value ? "1" : ""; }));
+    root.querySelectorAll("[data-mamul]").forEach((i) => i.addEventListener("input", () => { ambHesapla(i.dataset.mamul); fireYaz(); }));
+    root.querySelectorAll("[data-amb]").forEach((k) => k.addEventListener("input", () => { k.dataset.elle = k.value ? "1" : ""; }));
     fireYaz();
   };
   const hesap = () => {
@@ -389,8 +401,11 @@ function uretimFormu() {
     if (tuz && h.tz > 0) satirlar.push({ urunId: tuz.id, miktar: -h.tz, rol: "tuz" });
     root.querySelectorAll("[data-mamul]").forEach((i) => {
       const m = sayi(i.value); if (m > 0) satirlar.push({ urunId: i.dataset.mamul, miktar: m, rol: "cikti" });
-      const k = root.querySelector(`[data-koli="${i.dataset.mamul}"]`), koliId = root.querySelector(`[data-koli-sec="${i.dataset.mamul}"]`)?.value;
-      if (k && koliId && sayi(k.value) > 0) satirlar.push({ urunId: koliId, miktar: -Math.round(sayi(k.value)), rol: "ambalaj" });
+      root.querySelectorAll(`[data-amb="${i.dataset.mamul}"]`).forEach((k) => {
+        if (sayi(k.value) > 0) satirlar.push({ urunId: k.dataset.ambId, miktar: -Math.round(sayi(k.value)), rol: "ambalaj" });
+      });
+      const dsec = root.querySelector(`[data-diger-sec="${i.dataset.mamul}"]`)?.value, dad = Math.round(sayi(root.querySelector(`[data-diger="${i.dataset.mamul}"]`)?.value));
+      if (dsec && dad > 0) satirlar.push({ urunId: dsec, miktar: -dad, rol: "ambalaj" });
     });
     kaydet({ tip: "uretim", aciklama: root.querySelector("#fNot").value.trim(), satirlar,
       ozet: { cigId, kullanilan: h.kul, tuz: h.tz, cikan: yuv(h.cikan), fire: h.fire, firePct: h.pct } }, kapat);
@@ -772,7 +787,7 @@ function urunleriCiz() {
     const bag = (u.tur === "mamul" ? (u.cigId ? "← " + ad(u.cigId) : "") : u.tur === "paket" ? `${u.kaynakId ? "← " + ad(u.kaynakId) : "← " + [...urunler.values()].filter((x) => x.paketHedefId === u.id).map((x) => kacisEt(x.ad)).join(", ")}${u.gramaj ? " · " + sayiBicimle(u.gramaj * 1000) + " g" : ""}` : "")
       + (u.paketHedefId ? ` <span class="badge badge-amber" style="font-size:10.5px">paketlenince → ${ad(u.paketHedefId)}</span>` : "")
       + (u.ayniKodPaket ? ` <span class="badge badge-blue" style="font-size:10.5px">aynı koddan paketlenir${u.gramaj ? " · " + sayiBicimle(u.gramaj * 1000) + " g" : ""}</span>` : "");
-    const koli = u.koliId ? `${ad(u.koliId)} / ${sayiBicimle(u.koliKg)} kg${u.koliOtomatik ? " · oto" : ""}` : "";
+    const koli = ambalajlariOf(u).map((a) => `${ad(a.id)} / ${sayiBicimle(a.kg)} kg`).join("<br>");
     const paketEkle = ["dokme", "mamul"].includes(u.tur) ? `<button class="btn btn-ghost btn-sm" data-paket-ekle="${u.id}">+ Paket</button>` : "";
     return `<tr style="${u.aktif === false ? "opacity:.5" : ""}"><td style="${r.seviye ? "padding-left:" + (12 + r.seviye * 16) + "px" : ""}">${kacisEt(u.ad)}</td>
       <td>${TURLER[u.tur]?.ad || u.tur}</td><td>${birimOf(u)}</td><td>${bag}</td><td style="font-size:12.5px">${koli}</td><td class="cell-code">${kacisEt(u.stokKodu || "")}</td>
@@ -797,10 +812,10 @@ function urunFormu(u) {
       <div class="field"><label>Mikro stok kodu</label><input class="input u-mono" id="uKod" value="${kacisEt(u.stokKodu || "")}" placeholder="İsteğe bağlı" /></div>
     </div>
     <div class="field t-mamul"><label>Hangi çiğden kavrulur</label><select class="select" id="uCig"><option value="">—</option>${secenek(ciglar, u.cigId)}</select></div>
-    <div class="input-row t-mamul">
-      <div class="field"><label>Koli</label><select class="select" id="uKoli"><option value="">Koli yok</option>${secenek(ambalaj, u.koliId)}</select></div>
-      <div class="field"><label>1 koli kaç kg</label><input class="input" id="uKoliKg" inputmode="decimal" value="${u.koliKg || ""}" /></div>
-      <div class="field"><label>Her üretimde koli düşsün</label><select class="select" id="uKoliOto"><option value="1" ${u.koliOtomatik ? "selected" : ""}>Evet</option><option value="" ${!u.koliOtomatik ? "selected" : ""}>Hayır</option></select></div>
+    <div class="field t-mamul">
+      <label>Ambalaj malzemeleri <span class="u-text-soft">(kavrulunca hemen kullanılanlar; üretimde kendiliğinden düşer)</span></label>
+      <div id="uAmbListe"></div>
+      <button class="btn btn-ghost btn-sm" type="button" id="uAmbEkle">+ Ambalaj ekle</button>
     </div>
     <div class="input-row t-paket">
       <div class="field"><label>Tek bir üründen paketleniyorsa</label><select class="select" id="uKaynak"><option value="">Birden çok dökmeden / boş</option>${secenek(kaynak, u.kaynakId)}</select></div>
@@ -841,6 +856,21 @@ function urunFormu(u) {
   };
   root.querySelector("#uTur").onchange = turGoster;
   root.querySelector("#uPk").onchange = turGoster;
+  const ambSatirEkle = (a = {}) => {
+    const d = document.createElement("div");
+    d.className = "form-satir";
+    d.style.gridTemplateColumns = "1fr 150px 36px";
+    d.innerHTML = `<select class="select" data-ua-id><option value="">Ambalaj seçin…</option>${secenek(ambalaj, a.id)}</select>
+      <input class="input" data-ua-kg inputmode="decimal" placeholder="kaç kg'a 1 adet" value="${a.kg || ""}" /><button class="btn btn-ghost btn-sm" type="button">✕</button>`;
+    d.querySelector("button").onclick = () => d.remove();
+    d.querySelector("[data-ua-id]").onchange = (e) => {   // "Tuzlu Fıstık Kolisi 10 kg" -> 10
+      const kgI = d.querySelector("[data-ua-kg]"), x = String(urunler.get(e.target.value)?.ad || "").match(/(\d+(?:[.,]\d+)?)\s*kg/i);
+      if (x && !kgI.value) kgI.value = x[1];
+    };
+    root.querySelector("#uAmbListe").appendChild(d);
+  };
+  ambalajlariOf(u).forEach(ambSatirEkle);
+  root.querySelector("#uAmbEkle").onclick = () => ambSatirEkle();
   root.querySelector("#uKayAra").oninput = (e) => { const q = norm(e.target.value); root.querySelectorAll("#uKayListe [data-ara]").forEach((l) => { l.style.display = !q || l.dataset.ara.includes(q) ? "" : "none"; }); };
   turGoster();
   root.querySelector("#uSil")?.addEventListener("click", async () => {
@@ -862,8 +892,11 @@ function urunFormu(u) {
         Object.assign(veri, { paketHedefId: v("#uHedef"), gramaj: yuv(sayi(v("#uAyniGram")) / 1000) });
       }
     }
-    if (tur === "mamul") Object.assign(veri, { cigId: v("#uCig"), koliId: v("#uKoli"), koliKg: sayi(v("#uKoliKg")), koliOtomatik: !!v("#uKoliOto") });
-    if (tur === "mamul" && veri.koliId && !(veri.koliKg > 0)) { toast("1 kolinin kaç kg olduğunu girin.", "error"); return; }
+    if (tur === "mamul") {
+      const ambs = [...root.querySelectorAll("#uAmbListe .form-satir")].map((d) => ({ id: d.querySelector("[data-ua-id]").value, kg: sayi(d.querySelector("[data-ua-kg]").value) })).filter((a) => a.id);
+      if (ambs.some((a) => !(a.kg > 0))) { toast("Her ambalaj için kaç kg ürüne 1 adet kullanıldığını girin.", "error"); return; }
+      Object.assign(veri, { cigId: v("#uCig"), ambalajlar: ambs, koliId: ambs[0]?.id || "", koliKg: ambs[0]?.kg || 0, koliOtomatik: ambs.length > 0 });
+    }
     if (tur === "paket") {
       Object.assign(veri, { kaynakId: v("#uKaynak"), gramaj: yuv(sayi(v("#uGram")) / 1000), birim: kullanildi ? birimOf(u) : root.querySelector("#uBirim").value });
       if (veri.birim === "adet" && !(veri.gramaj > 0)) { toast("Adet tutulan pakette gramaj gerekli.", "error"); return; }
@@ -899,8 +932,9 @@ $("varsayilanBtn").onclick = async () => {
   c("Çiğ Extra", [["Tuzlu Extra"], ["Tuzsuz Extra"]]);
   c("Çiğ Jumbo Çekirdek", [["Tuzlu Jumbo Çekirdek"], ["Tuzsuz Jumbo Çekirdek"]]);
   c("Çiğ Badem", [["Badem İçi"]]);
-  c("Çiğ Kaju", [["Kaju Özel", { koliId: kk, koliKg: 5, koliOtomatik: false }]]);
-  c("Çiğ İç Fıstık", [["Tuzlu Fıstık", { koliId: k10, koliKg: 10, koliOtomatik: true }], ["Tuzsuz Fıstık", { koliId: k5, koliKg: 5, koliOtomatik: true }]]);
+  c("Çiğ Kaju", [["Kaju Özel", { koliId: kk, koliKg: 5, koliOtomatik: true, ambalajlar: [{ id: kk, kg: 5 }] }]]);
+  c("Çiğ İç Fıstık", [["Tuzlu Fıstık", { koliId: k10, koliKg: 10, koliOtomatik: true, ambalajlar: [{ id: k10, kg: 10 }] }],
+    ["Tuzsuz Fıstık", { koliId: k5, koliKg: 5, koliOtomatik: true, ambalajlar: [{ id: k5, kg: 5 }] }]]);
   c("Çiğ Siyah Çekirdek Eko", [["Siyah Çekirdek Eko"]]);
   c("Çiğ Yer Fıstığı", [["Yer Fıstığı"]], false);
   ek("Tuzlu Jumbo Çekirdek 500 g", "paket", { kaynakId: slug("Tuzlu Jumbo Çekirdek"), birim: "adet", gramaj: 0.5 });
