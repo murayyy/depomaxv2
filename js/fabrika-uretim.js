@@ -263,12 +263,15 @@ async function gunuAc() {
 }
 
 /* ---------------- İşlem formları ---------------- */
+/* Formlar ayrı katmanda açılır: onay pencereleri (onayIste, #modalRoot) formun ÜSTÜNE gelir,
+   form silinmez; "Vazgeç" denirse form yerinde kalır. */
 function modal(html, genis = true) {
-  $("modalRoot").innerHTML = `<div class="modal-backdrop" data-role="backdrop"><div class="modal ${genis ? "genis" : ""}">${html}</div></div>`;
-  const root = $("modalRoot");
+  let root = document.getElementById("formRoot");
+  if (!root) { root = document.createElement("div"); root.id = "formRoot"; document.body.appendChild(root); }
+  root.innerHTML = `<div class="modal-backdrop" data-role="fbackdrop" style="z-index:90"><div class="modal ${genis ? "genis" : ""}">${html}</div></div>`;
   const kapat = () => { root.innerHTML = ""; };
   root.querySelector('[data-role="iptal"]')?.addEventListener("click", kapat);
-  root.querySelector('[data-role="backdrop"]').addEventListener("click", (e) => { if (e.target.dataset.role === "backdrop") kapat(); });
+  root.querySelector('[data-role="fbackdrop"]').addEventListener("click", (e) => { if (e.target.dataset.role === "fbackdrop") kapat(); });
   return { root, kapat };
 }
 const secenek = (liste, sec) => liste.map((u) => `<option value="${u.id}" ${u.id === sec ? "selected" : ""}>${kacisEt(u.ad)} (${birimOf(u)})</option>`).join("");
