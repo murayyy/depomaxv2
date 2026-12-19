@@ -505,7 +505,7 @@ export async function uretimRafiStoklari() {
   if (!raf) return { rafId: null, stok };
   const ks = await getDocs(collection(db, RAFLAR, raf.id, "kalemler"));
   ks.docs.forEach((d) => {
-    const k = d.data(); const kod = String(k.stokKodu || "").trim();
+    const k = d.data(); if (k.iade) return; const kod = String(k.stokKodu || "").trim();
     if (kod) stok.set(kod, (stok.get(kod) || 0) + (Number(k.miktar) || 0));
   });
   return { rafId: raf.id, stok };
@@ -547,7 +547,7 @@ export async function uretimRafinaIsle({ cikanlar, giren, yapan, not, kaynaklar 
   for (const c of cikanlar || []) {
     let kalan = Number(c.miktar) || 0;
     if (!c.kod || kalan <= 0) continue;
-    const ayni = kalemler.filter((k) => String(k.stokKodu || "").trim() === c.kod)
+    const ayni = kalemler.filter((k) => !k.iade && String(k.stokKodu || "").trim() === c.kod)
       .sort((a, b) => (a.eklenmeTarihi?.toMillis?.() || 0) - (b.eklenmeTarihi?.toMillis?.() || 0));
     for (const k of ayni) {
       if (kalan <= 0) break;
@@ -567,7 +567,7 @@ export async function uretimRafinaIsle({ cikanlar, giren, yapan, not, kaynaklar 
         const ks = await getDocs(collection(db, RAFLAR, kay.rafId, "kalemler"));
         const rafAdi = kay.rafAd || kay.rafId;
         let k2 = kalan;
-        const ayni2 = ks.docs.map((d) => ({ id: d.id, ...d.data() })).filter((k) => String(k.stokKodu || "").trim() === c.kod)
+        const ayni2 = ks.docs.map((d) => ({ id: d.id, ...d.data() })).filter((k) => !k.iade && String(k.stokKodu || "").trim() === c.kod)
           .sort((a, b) => (a.skt || "9999").localeCompare(b.skt || "9999") || (a.girisTarihi || "").localeCompare(b.girisTarihi || ""));
         for (const k of ayni2) {
           if (k2 <= 0) break;
@@ -1275,6 +1275,7 @@ export async function rafKalemHaritasiGetir() {
   const harita = new Map();
   const ekle = (anahtar, k) => { if (!anahtar) return; if (!harita.has(anahtar)) harita.set(anahtar, []); harita.get(anahtar).push(k); };
   listeler.flat()
+    .filter((k) => !k.iade)   // iadeye ayrılmış ürün toplama/eksik için önerilmez
     .filter((k) => (Number(k.miktar) || 0) > 0 || (Number(k.palet) || 0) > 0)
     .forEach((k) => {
       ekle(k.stokKodu ? "kod:" + String(k.stokKodu).trim() : "", k);

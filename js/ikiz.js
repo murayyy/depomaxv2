@@ -31,7 +31,7 @@ const RACKS = [
 ].map((r) => ({ ...r, z: SIRA_Z[r.id], face: SIRA_YUZ[r.id] }));
 const DEPO_BOY = 37;   // raf sıralarının boyu (m)
 const PCOL = ["#2f7ed8", "#8e44ad", "#16a085", "#c0392b", "#d35400", "#2c3e50", "#27ae60", "#b8860b", "#7f8c8d", "#e84393"];
-const ST = { ok: "#c9a46a", skt: "#e3a400", gecti: "#d63b2f", low: "#d6336c", goz: "#5aa0e0" };
+const ST = { ok: "#c9a46a", skt: "#e3a400", gecti: "#d63b2f", low: "#d6336c", goz: "#5aa0e0", iade: "#7a1f6b" };
 const D = 1.1, PICK_X = -2;
 const bugun = new Date(); bugun.setHours(0, 0, 0, 0);
 const gunFark = (s) => { if (!s) return null; const d = new Date(s); return isNaN(d) ? null : Math.round((d - bugun) / 864e5); };
@@ -179,7 +179,7 @@ async function yukle() {
     const orta = RACKS.find((r) => r.id === "ORTA");
     const bolme = Number(ortaKayit?.bolme) || 0, kat = Number(ortaKayit?.kat) || 0;
     if (bolme > 0 && kat > 0 && (bolme !== orta.bays || kat !== orta.lv.length)) {
-      orta.bays = Math.min(bolme, 40); orta.bw = 33 / orta.bays; orta.lv = Array(Math.min(kat, 6)).fill(170);
+      orta.bays = Math.min(bolme, 80); orta.bw = 33 / orta.bays; orta.lv = Array(Math.min(kat, 8)).fill(Math.max(60, Math.round(510 / Math.min(kat, 8))));
       rafYuvalari(orta); rafCiz(orta);
     }
     $("uyari").classList.add("hidden");
@@ -255,11 +255,25 @@ function yerlestir() {
         continue;
       }
       const pal = { tip: "raf", kod: k.stokKodu || "", ad: k.ad || "", miktar: Number(k.miktar) || 0, birim: k.birim || "", palet: Number(k.palet) || 0,
-        skt: k.skt || "", giris: k.girisTarihi || "", cari: k.cari || "", not: k.not || "", raf: r.ad, h: 150, fill: 1 };
-      if (!rid || !k.kat || !k.bolme) { yersiz.push({ ...pal, neden: !rid ? `${r.ad} rafı sahnede yok` : `${r.ad}: kat/bölme yok` }); continue; }
+        skt: k.skt || "", giris: k.girisTarihi || "", cari: k.cari || "", not: [k.not, k.iade ? `↩ İADE: ${k.iade.neden || ""}${k.iade.firma ? " · " + k.iade.firma : ""}` : ""].filter(Boolean).join(" · "),
+        iade: !!k.iade, raf: r.ad, h: 150, fill: 1 };
+      if (!rid) { yersiz.push({ ...pal, neden: `${r.ad} rafı sahnede yok` }); continue; }
       const adet = Math.max(1, Math.min(3, pal.palet || 1));
-      const bos = yuvaBul(rid, k.bolme - 1, k.kat - 1).filter((x) => !x.pal);
-      if (!bos.length) { yersiz.push({ ...pal, neden: `${rid} Kat ${k.kat}/Böl. ${k.bolme} dolu ya da yok` }); continue; }
+      // Kat/bölme girilmemişse rafın ilk boş yerine konur (orta raf gibi koli/kutu raflarında sık)
+      const rack = RACKS.find((x) => x.id === rid);
+      const bos = k.kat && k.bolme ? yuvaBul(rid, k.bolme - 1, k.kat - 1).filter((x) => !x.pal)
+        : slots.filter((x) => x.r === rack && !x.pal).slice(0, 1);
+      if (!k.kat || !k.bolme) pal.not = [pal.not, "Kat/bölme girilmemiş"].filter(Boolean).join(" · ");
+      if (!bos.length) {
+        // Göz dolu: aynı bölmede çok ürün var (palet değil koli/kutu). Ürün o gözün paletine eklenir, kaybolmaz.
+        const ayniGoz = k.kat && k.bolme ? yuvaBul(rid, k.bolme - 1, k.kat - 1).find((x) => x.pal) : slots.filter((x) => x.r === rack && x.pal).pop();
+        if (ayniGoz) {
+          (ayniGoz.pal.ekUrunler = ayniGoz.pal.ekUrunler || []).push({ kod: pal.kod, ad: pal.ad, miktar: pal.miktar, birim: pal.birim, skt: pal.skt });
+          ayniGoz.pal.karisik = true;
+          continue;
+        }
+        yersiz.push({ ...pal, neden: `${rid} Kat ${k.kat}/Böl. ${k.bolme} rafta yok (raf ölçüsünü kontrol edin)` }); continue;
+      }
       bos.slice(0, adet).forEach((s, i) => { s.pal = { ...pal, karisik: !!g, parca: adet > 1 ? `${i + 1}/${adet}` : "" }; });
       if (g) grupYuva.set(g, bos[0]);
     }
@@ -330,6 +344,7 @@ function alanlariKur() {
 let mode = "status", sorgu = "", sel = null, sugs = [], sugI = 0, fly = null;
 const durum = (p) => {
   if (p.tip === "goz") return p.ikmal ? "low" : "goz";
+  if (p.iade) return "iade";
   const g = gunFark(p.skt);
   if (g != null && g < 0) return "gecti";
   if (g != null && g <= 30) return "skt";
@@ -347,7 +362,7 @@ function boya() {
   }
   $("qinfo").textContent = sorgu ? `${n} palet/göz eşleşti.` : "Yazınca eşleşen paletler öne çıkar.";
   $("legend").innerHTML = mode === "status"
-    ? `<span><i style="background:${ST.ok}"></i>Raf paleti</span><span><i style="background:${ST.goz}"></i>Toplama gözü</span><span><i style="background:${ST.low}"></i>İkmal gerekli</span><span><i style="background:${ST.skt}"></i>SKT ≤ 30 gün</span><span><i style="background:${ST.gecti}"></i>SKT geçmiş</span>`
+    ? `<span><i style="background:${ST.ok}"></i>Raf paleti</span><span><i style="background:${ST.goz}"></i>Toplama gözü</span><span><i style="background:${ST.low}"></i>İkmal gerekli</span><span><i style="background:${ST.skt}"></i>SKT ≤ 30 gün</span><span><i style="background:${ST.gecti}"></i>SKT geçmiş</span><span><i style="background:${ST.iade}"></i>İade edilecek</span>`
     : '<span>Her ürün kendi renginde</span>';
 }
 function ozet() {
@@ -378,7 +393,7 @@ function toplam(kod) {
 function detay(s) {
   const el = $("detail"), p = s.pal; if (!p) return;
   const st = durum(p);
-  const stTxt = { ok: p.karisik ? "Karışık palet" : "Raf paleti", goz: "Toplama gözü", low: "İkmal gerekli", skt: "SKT yaklaşıyor", gecti: "SKT geçmiş" }[st];
+  const stTxt = { ok: p.karisik ? "Karışık palet" : "Raf paleti", goz: "Toplama gözü", low: "İkmal gerekli", skt: "SKT yaklaşıyor", gecti: "SKT geçmiş", iade: "İade edilecek" }[st];
   let satir;
   if (p.tip === "goz") {
     let kaynak = null, bd = 1e9;
@@ -390,7 +405,7 @@ function detay(s) {
     satir = `<dt>Raf</dt><dd>${esc(p.raf)}</dd><dt>Miktar</dt><dd>${sayi(p.miktar)} ${esc(p.birim)}${p.palet ? ` · ${p.palet} palet` : ""}${p.parca ? ` (${p.parca})` : ""}</dd>
       <dt>SKT</dt><dd>${p.skt ? `${tarihYaz(p.skt)}${d != null ? ` (${d} gün)` : ""}` : "—"}</dd><dt>Giriş</dt><dd>${esc(p.giris || "—")}</dd>
       ${p.cari ? `<dt>Cari</dt><dd>${esc(p.cari)}</dd>` : ""}${p.not ? `<dt>Not</dt><dd>${esc(p.not)}</dd>` : ""}
-      ${(p.ekUrunler || []).length ? `<dt>🔀 Aynı palette</dt><dd>${p.ekUrunler.map((e) => `${esc(e.kod)} ${esc(e.ad)} · ${sayi(e.miktar)} ${esc(e.birim)}${e.skt ? ` · SKT ${tarihYaz(e.skt)}` : ""}`).join("<br>")}</dd>` : ""}`;
+      ${(p.ekUrunler || []).length ? `<dt>🔀 Aynı gözde / palette</dt><dd>${p.ekUrunler.map((e) => `${esc(e.kod)} ${esc(e.ad)} · ${sayi(e.miktar)} ${esc(e.birim)}${e.skt ? ` · SKT ${tarihYaz(e.skt)}` : ""}`).join("<br>")}</dd>` : ""}`;
   }
   const tt = p.kod ? toplam(p.kod) : null;
   el.innerHTML = `<h2>${esc(p.ad || p.kod)}</h2><p style="margin:0 0 10px"><span class="tag" style="background:${ST[st]}">${stTxt}</span></p>

@@ -44,7 +44,11 @@ document.querySelectorAll("[data-sekme]").forEach((btn) => {
     aktifSekme = btn.dataset.sekme;
     document.getElementById("raflarBloku").classList.toggle("u-hidden", aktifSekme !== "raflar");
     document.getElementById("ozetBloku").classList.toggle("u-hidden", aktifSekme !== "ozet");
+    document.getElementById("envanterBloku").classList.toggle("u-hidden", aktifSekme !== "envanter");
+    document.getElementById("iadeBloku").classList.toggle("u-hidden", aktifSekme !== "iade");
     if (aktifSekme === "ozet") renderOzet();
+    if (aktifSekme === "envanter") renderEnvanter();
+    if (aktifSekme === "iade") renderIade();
   });
 });
 
@@ -106,11 +110,13 @@ function kalemSatiri(k, raf, grupta) {
                     ${k.cari ? ` · ${kacisEt(k.cari)}` : ""}
                     ${k.skt ? ` · SKT: ${k.skt}` : ""}
                   </div>
+                  ${k.iade ? `<div style="margin-top:3px;"><span class="badge badge-red" style="font-size:11px;">↩ İADE EDİLECEK · ${kacisEt(k.iade.neden || "")}${k.iade.firma ? " · " + kacisEt(k.iade.firma) : ""}</span></div>` : ""}
                 </div>
                 <div class="kalem-satir__miktar">${sayiBicimle(k.miktar)} ${kacisEt(k.birim)}</div>
                 ${grupta ? "" : `<div style="font-size:11px;color:var(--color-ink-soft);">${k.palet || 0} plt</div>`}
                 <button class="btn btn-ghost btn-sm" data-kalemduzenle="${k.id}" data-kalemraf="${raf.id}" title="Düzenle">✏</button>
                 <button class="btn btn-ghost btn-sm" data-kalemsil="${k.id}" data-kalemraf="${raf.id}" title="Çıkış / Taşı">↗</button>
+                <button class="btn ${k.iade ? "btn-danger" : "btn-ghost"} btn-sm" data-kalemiade="${k.id}" data-kalemraf="${raf.id}" title="${k.iade ? "İade bilgisi" : "İadeye ayır"}">↩</button>
                 <button class="btn btn-danger btn-sm" data-kalemkaldir="${k.id}" data-kalemraf="${raf.id}" title="Sil">🗑</button>
               </div>`;
 }
@@ -131,6 +137,9 @@ function dolulukSinif(oran) {
 
 /* ---- Ana render ---- */
 function render() {
+  iadeSayacGuncelle();
+  if (aktifSekme === "iade") renderIade();
+  if (aktifSekme === "envanter") renderEnvanter();
   const grid = document.getElementById("rafGrid");
   const bos = document.getElementById("bosDurum");
 
@@ -220,6 +229,12 @@ function render() {
   });
   grid.querySelectorAll("[data-kalemduzenle]").forEach((btn) => {
     btn.addEventListener("click", () => kalemDuzenleModalAc(btn.dataset.kalemraf, btn.dataset.kalemduzenle));
+  });
+  grid.querySelectorAll("[data-kalemiade]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const k = (rafKalemleriMap.get(btn.dataset.kalemraf) || []).find((x) => x.id === btn.dataset.kalemiade);
+      if (k?.iade) iadeSonucModalAc(btn.dataset.kalemraf, k.id); else iadeAyirModalAc(btn.dataset.kalemraf, btn.dataset.kalemiade);
+    });
   });
   grid.querySelectorAll("[data-kalemsil]").forEach((btn) => {
     btn.addEventListener("click", () => kalemCikisModalAc(btn.dataset.kalemraf, btn.dataset.kalemsil));
@@ -683,7 +698,8 @@ document.getElementById("hareketGecmisBtn").addEventListener("click", async () =
           <div style="max-height:60vh;overflow-y:auto;">
             ${hareketler.length === 0 ? "<p>Hareket yok.</p>" : hareketler.map((h) => {
               const tarih = h.tarih?.toDate?.()?.toLocaleString("tr-TR") || "—";
-              const tipEtiketi = h.tip === "giris" ? "✅ Giriş" : h.tip === "cikis" ? "↗ Çıkış" : h.tip === "tasima" ? "🔄 Taşıma" : "🔥 Fire";
+              const tipEtiketi = ({ giris: "✅ Giriş", cikis: "↗ Çıkış", tasima: "🔄 Taşıma", kat_degisimi: "↕ Kat değişimi", fire: "🔥 Fire",
+                iade: "↩ İade edildi", iade_ayrildi: "↩ İadeye ayrıldı", iade_vazgecildi: "↩ İadeden vazgeçildi" })[h.tip] || h.tip;
               return `
                 <div class="hareket-satir">
                   <div style="min-width:80px;">
@@ -748,3 +764,167 @@ document.getElementById("excelBtn").addEventListener("click", async () => {
     toast("Excel oluşturulamadı.", "error");
   }
 });
+
+
+/* ============================================================================
+   İADE EDİLECEK ÜRÜNLER
+   Raftaki bir ürün (ya da bir kısmı) "iadeye ayrılır": rafta kalır ama işaretlidir;
+   eksikler/toplama önermez. Firma alınca "İade edildi" -> raftan düşer, hareket kaydı tutulur.
+   ============================================================================ */
+const IADE_NEDEN = ["Hasarlı / ezik", "SKT geçti", "SKT yakın", "Yanlış ürün geldi", "Kalite sorunu", "Fazla geldi", "Diğer"];
+const tumIadeler = () => {
+  const l = [];
+  rafListesi.forEach((r) => (rafKalemleriMap.get(r.id) || []).forEach((k) => { if (k.iade) l.push({ raf: r, k }); }));
+  return l.sort((a, b) => String(a.k.iade.firma || "").localeCompare(String(b.k.iade.firma || ""), "tr") || String(a.k.iade.tarih || "").localeCompare(String(b.k.iade.tarih || "")));
+};
+function iadeSayacGuncelle() {
+  const el = document.getElementById("iadeSayac"); if (!el) return;
+  const n = tumIadeler().length;
+  el.textContent = n; el.classList.toggle("u-hidden", !n);
+}
+
+function iadeAyirModalAc(rafId, kalemId) {
+  const raf = rafListesi.find((r) => r.id === rafId);
+  const kalem = (rafKalemleriMap.get(rafId) || []).find((k) => k.id === kalemId);
+  if (!kalem) return;
+  const root = document.getElementById("modalRoot");
+  root.innerHTML = `
+    <div class="modal-backdrop" data-role="backdrop"><div class="modal">
+      <h3>↩ İadeye ayır — ${kacisEt(kalem.ad)}</h3>
+      <p style="font-size:13px;">${kacisEt(raf?.ad || "")}${kalem.kat ? ` · Kat ${kalem.kat} / Böl.${kalem.bolme}` : ""} · rafta <b>${sayiBicimle(kalem.miktar)} ${kacisEt(kalem.birim)}</b>${kalem.skt ? ` · SKT ${kacisEt(kalem.skt)}` : ""}</p>
+      <div class="field"><label>Neden</label><select class="select" id="iNeden">${IADE_NEDEN.map((n) => `<option ${kalem.skt && n === "SKT geçti" && kalem.skt < new Date().toISOString().slice(0, 10) ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+      <div class="field"><label>İade edilecek firma</label><input class="input" id="iFirma" value="${kacisEt(kalem.cari || "")}" placeholder="Tedarikçi / cari adı" /></div>
+      <div class="field"><label>İade miktarı (${kacisEt(kalem.birim)})</label><input class="input" id="iMiktar" inputmode="decimal" value="${kalem.miktar}" />
+        <div class="u-text-soft" style="font-size:12px;margin-top:4px;">Bir kısmı iade ediliyorsa o miktarı yazın; kalan ürün rafta normal stok olarak kalır.</div></div>
+      <div class="field"><label>Not</label><input class="input" id="iNot" placeholder="Örn. 3 koli ezik, fotoğraf çekildi" /></div>
+      <div class="modal__actions"><button class="btn btn-ghost" data-role="iptal">Vazgeç</button><button class="btn btn-danger" data-role="tamam">↩ İadeye ayır</button></div>
+    </div></div>`;
+  const kapat = () => { root.innerHTML = ""; };
+  root.querySelector('[data-role="iptal"]').onclick = kapat;
+  root.querySelector('[data-role="backdrop"]').onclick = (e) => { if (e.target.dataset.role === "backdrop") kapat(); };
+  root.querySelector('[data-role="tamam"]').onclick = async (ev) => {
+    const miktar = ondalikOku(document.getElementById("iMiktar").value);
+    if (!(miktar > 0)) { toast("İade miktarını girin.", "error"); return; }
+    if (miktar > (Number(kalem.miktar) || 0) + 0.0001) { toast("Raftaki miktardan fazla olamaz.", "error"); return; }
+    const iade = {
+      neden: document.getElementById("iNeden").value, firma: document.getElementById("iFirma").value.trim(),
+      not: document.getElementById("iNot").value.trim(), isaretleyen: mevcutKullanici.ad || mevcutKullanici.uid,
+      tarih: new Date().toISOString()
+    };
+    ev.target.disabled = true;
+    try {
+      const tamami = miktar >= (Number(kalem.miktar) || 0) - 0.0001;
+      if (tamami) {
+        await rafKalemiGuncelle(rafId, kalemId, { iade });
+      } else {
+        // Bir kısmı: rafta ayrı satır olarak (aynı kat/bölme) işaretlenir, palet normal stokta kalır
+        await rafKalemiGuncelle(rafId, kalemId, { miktar: Math.round(((Number(kalem.miktar) || 0) - miktar) * 1000) / 1000 });
+        const yeni = await rafKalemiEkle(rafId, {
+          ad: kalem.ad, stokKodu: kalem.stokKodu || "", cari: kalem.cari || "", miktar, birim: kalem.birim, palet: 0,
+          kat: kalem.kat || "", bolme: kalem.bolme || "", girisTarihi: kalem.girisTarihi || "", skt: kalem.skt || "", not: kalem.not || ""
+        });
+        await rafKalemiGuncelle(rafId, yeni.id, { iade, kat: kalem.kat || 0, bolme: kalem.bolme || 0, ...(kalem.paletGrup ? { paletGrup: kalem.paletGrup } : {}) });
+      }
+      await rafHareketiKaydet({ rafId, rafAd: raf?.ad, tip: "iade_ayrildi", stokKodu: kalem.stokKodu, ad: kalem.ad, miktar, palet: 0, birim: kalem.birim,
+        yapan: mevcutKullanici.ad || mevcutKullanici.uid, not: [iade.neden, iade.firma, iade.not].filter(Boolean).join(" · ") });
+      toast("↩ İadeye ayrıldı.", "success");
+      kapat();
+    } catch (e) { ev.target.disabled = false; toast("Kaydedilemedi: " + (e.message || e), "error"); }
+  };
+}
+
+function iadeSonucModalAc(rafId, kalemId) {
+  const raf = rafListesi.find((r) => r.id === rafId);
+  const kalem = (rafKalemleriMap.get(rafId) || []).find((k) => k.id === kalemId);
+  if (!kalem?.iade) return;
+  const i = kalem.iade;
+  const root = document.getElementById("modalRoot");
+  root.innerHTML = `
+    <div class="modal-backdrop" data-role="backdrop"><div class="modal">
+      <h3>↩ İade — ${kacisEt(kalem.ad)}</h3>
+      <p style="font-size:13px;">${kacisEt(raf?.ad || "")}${kalem.kat ? ` · Kat ${kalem.kat} / Böl.${kalem.bolme}` : ""} · <b>${sayiBicimle(kalem.miktar)} ${kacisEt(kalem.birim)}</b><br>
+        ${kacisEt(i.neden || "")}${i.firma ? " · " + kacisEt(i.firma) : ""}${i.not ? " · " + kacisEt(i.not) : ""}<br>
+        <span class="u-text-soft">${kacisEt(i.isaretleyen || "")} · ${i.tarih ? new Date(i.tarih).toLocaleString("tr-TR") : ""}</span></p>
+      <div class="field"><label>İade irsaliye / belge no</label><input class="input" id="iBelge" placeholder="İsteğe bağlı" /></div>
+      <div class="field"><label>Teslim alan (firma / şoför)</label><input class="input" id="iAlan" placeholder="İsteğe bağlı" /></div>
+      <div class="modal__actions" style="justify-content:space-between;">
+        <button class="btn btn-ghost" data-role="geri">İadeden vazgeç</button>
+        <span><button class="btn btn-ghost" data-role="iptal">Kapat</button> <button class="btn btn-danger" data-role="tamam">✓ İade edildi (raftan düş)</button></span>
+      </div>
+    </div></div>`;
+  const kapat = () => { root.innerHTML = ""; };
+  root.querySelector('[data-role="iptal"]').onclick = kapat;
+  root.querySelector('[data-role="backdrop"]').onclick = (e) => { if (e.target.dataset.role === "backdrop") kapat(); };
+  root.querySelector('[data-role="geri"]').onclick = async () => {
+    try {
+      await rafKalemiGuncelle(rafId, kalemId, { iade: null });
+      await rafHareketiKaydet({ rafId, rafAd: raf?.ad, tip: "iade_vazgecildi", stokKodu: kalem.stokKodu, ad: kalem.ad, miktar: kalem.miktar, palet: 0, birim: kalem.birim,
+        yapan: mevcutKullanici.ad || mevcutKullanici.uid, not: "İadeden vazgeçildi; normal stoğa döndü" });
+      toast("Normal stoğa döndü.", "info"); kapat();
+    } catch (e) { toast(e.message || String(e), "error"); }
+  };
+  root.querySelector('[data-role="tamam"]').onclick = async (ev) => {
+    ev.target.disabled = true;
+    try {
+      const belge = document.getElementById("iBelge").value.trim(), alan = document.getElementById("iAlan").value.trim();
+      await rafHareketiKaydet({ rafId, rafAd: raf?.ad, tip: "iade", stokKodu: kalem.stokKodu, ad: kalem.ad, miktar: kalem.miktar, palet: Number(kalem.palet) || 0, birim: kalem.birim,
+        yapan: mevcutKullanici.ad || mevcutKullanici.uid,
+        not: [`İade edildi → ${i.firma || "firma"}`, i.neden, belge ? "Belge " + belge : "", alan ? "Teslim alan " + alan : ""].filter(Boolean).join(" · ") });
+      // karışık paletteyse palet sayısı kalan ürüne geçer
+      if (kalem.paletGrup && grupUyeleri(rafId, kalem).length > 1) await paletiDevret(rafId, kalem, Number(kalem.palet) || 0);
+      await rafKalemiSil(rafId, kalemId);
+      toast("✓ İade edildi, raftan düştü.", "success"); kapat();
+    } catch (e) { ev.target.disabled = false; toast(e.message || String(e), "error"); }
+  };
+}
+
+function renderIade() {
+  const el = document.getElementById("iadeListe"); if (!el) return;
+  const l = tumIadeler();
+  if (!l.length) { el.innerHTML = '<div class="empty-state"><div class="empty-state__title">İade bekleyen ürün yok</div><div class="empty-state__text">Raflar sekmesinde ürünün yanındaki ↩ düğmesiyle iadeye ayırabilirsiniz.</div></div>'; return; }
+  const gruplar = new Map();
+  l.forEach((x) => { const f = x.k.iade.firma || "Firma yazılmamış"; if (!gruplar.has(f)) gruplar.set(f, []); gruplar.get(f).push(x); });
+  el.innerHTML = [...gruplar].map(([firma, xs]) => `
+    <div class="card card-pad" style="margin-bottom:12px;">
+      <div style="font-weight:700;margin-bottom:8px;display:flex;gap:8px;align-items:center;">${kacisEt(firma)} <span class="badge badge-red">${xs.length} kalem</span></div>
+      <div class="table-wrap" style="display:block"><table class="data-table"><thead><tr><th>Ürün</th><th>Raf / konum</th><th>Miktar</th><th>Neden</th><th>Ayıran</th><th></th></tr></thead><tbody>
+      ${xs.map(({ raf, k }) => `<tr>
+        <td><b>${kacisEt(k.ad)}</b><div class="cell-code">${kacisEt(k.stokKodu || "")}${k.skt ? " · SKT " + kacisEt(k.skt) : ""}</div></td>
+        <td>${kacisEt(raf.ad)}${k.kat ? ` · K${k.kat}/B${k.bolme}` : ""}</td>
+        <td>${sayiBicimle(k.miktar)} ${kacisEt(k.birim)}</td>
+        <td>${kacisEt(k.iade.neden || "")}${k.iade.not ? `<div class="u-text-soft" style="font-size:11.5px">${kacisEt(k.iade.not)}</div>` : ""}</td>
+        <td style="font-size:12px">${kacisEt(k.iade.isaretleyen || "")}<br>${k.iade.tarih ? new Date(k.iade.tarih).toLocaleDateString("tr-TR") : ""}</td>
+        <td><button class="btn btn-danger btn-sm" data-iadesonuc="${k.id}" data-iaderaf="${raf.id}">İade edildi / vazgeç</button></td></tr>`).join("")}
+      </tbody></table></div>
+    </div>`).join("");
+  el.querySelectorAll("[data-iadesonuc]").forEach((b) => b.addEventListener("click", () => iadeSonucModalAc(b.dataset.iaderaf, b.dataset.iadesonuc)));
+}
+document.getElementById("iadeExcelBtn")?.addEventListener("click", () => {
+  if (!window.XLSX) { toast("Excel kütüphanesi yüklenemedi.", "error"); return; }
+  const satir = [["Firma", "Stok Kodu", "Ürün", "Miktar", "Birim", "Raf", "Kat", "Bölme", "SKT", "Neden", "Not", "Ayıran", "Tarih"]];
+  tumIadeler().forEach(({ raf, k }) => satir.push([k.iade.firma || "", k.stokKodu || "", k.ad, k.miktar, k.birim, raf.ad, k.kat || "", k.bolme || "", k.skt || "",
+    k.iade.neden || "", k.iade.not || "", k.iade.isaretleyen || "", k.iade.tarih ? new Date(k.iade.tarih).toLocaleDateString("tr-TR") : ""]));
+  const wb = window.XLSX.utils.book_new();
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(satir), "İade Bekleyenler");
+  window.XLSX.writeFile(wb, `iade_bekleyenler_${new Date().toLocaleDateString("tr-TR").replace(/\./g, "-")}.xlsx`);
+});
+
+/* ---- Tüm ürünler (envanter) sekmesi ---- */
+function renderEnvanter() {
+  const govde = document.getElementById("envanterTablosu"); if (!govde) return;
+  const ara = (document.getElementById("envanterAra")?.value || "").trim().toLocaleLowerCase("tr");
+  const l = [];
+  rafListesi.forEach((r) => (rafKalemleriMap.get(r.id) || []).forEach((k) => l.push({ r, k })));
+  const f = l.filter(({ r, k }) => !ara || [k.ad, k.stokKodu, r.ad].some((x) => String(x || "").toLocaleLowerCase("tr").includes(ara)))
+    .sort((a, b) => String(a.k.ad || "").localeCompare(String(b.k.ad || ""), "tr"));
+  govde.innerHTML = f.map(({ r, k }) => `<tr${k.iade ? ' style="background:var(--color-red-bg)"' : ""}><td class="cell-code">${kacisEt(k.stokKodu || "—")}</td>
+    <td>${kacisEt(k.ad)}${k.iade ? ' <span class="badge badge-red" style="font-size:10.5px">↩ iade</span>' : ""}</td><td>${kacisEt(r.ad)}</td>
+    <td>${k.kat ? `K${k.kat}/B${k.bolme}` : "—"}</td><td>${sayiBicimle(k.miktar)}</td><td>${kacisEt(k.birim || "")}</td><td>${k.palet || 0}</td>
+    <td>${kacisEt(k.skt || "—")}</td><td>${kacisEt(k.girisTarihi || "—")}</td></tr>`).join("") || '<tr><td colspan="9" class="u-text-soft">Kayıt yok.</td></tr>';
+  const kartlar = document.getElementById("envanterKartlar");
+  if (kartlar) kartlar.innerHTML = f.map(({ r, k }) => `<div class="row-card${k.iade ? " row-missing" : ""}"><div class="row-card__top"><div><div class="row-card__name">${kacisEt(k.ad)}${k.iade ? " ↩" : ""}</div>
+    <div class="row-card__code">${kacisEt(k.stokKodu || "")}</div></div><div><b>${sayiBicimle(k.miktar)}</b> ${kacisEt(k.birim || "")}</div></div>
+    <div class="row-card__grid"><div><div class="row-card__label">Raf</div>${kacisEt(r.ad)}</div><div><div class="row-card__label">Konum</div>${k.kat ? `K${k.kat}/B${k.bolme}` : "—"}</div>
+    <div><div class="row-card__label">Palet</div>${k.palet || 0}</div><div><div class="row-card__label">SKT</div>${kacisEt(k.skt || "—")}</div></div></div>`).join("");
+}
+document.getElementById("envanterAra")?.addEventListener("input", () => renderEnvanter());
