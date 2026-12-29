@@ -1,0 +1,579 @@
+// ============================================================================
+// GENEL SAYIM — merkez (99), fabrika (102) ve şubeler aynı gün, kör sayım
+//   Admin: sayımı açar, yerleri seçer, canlı takip eder, farkları hesaplatır,
+//          büyük farklarda ikinci sayım ister, onaylar -> Mikro'ya SAYIM SONUÇLARI fişi
+//   Sayan (depocu / fabrika / şube): telefonla barkod okutur ya da ürün seçer, kg / adet yazar.
+//          Mikro stoğunu görmez. Aynı ürün birkaç yerde / birkaç kişide sayılırsa toplanır.
+// Veri: genelSayimlar, genelSayimYerleri, genelSayimSatirlari, genelSayimFarklari (sunucu yazar)
+// ============================================================================
+import { auth, signOut, sayfaKorumasi, db } from "./firebase.js";
+import {
+  collection, doc, addDoc, updateDoc, deleteDoc, getDoc, getDocs, setDoc, onSnapshot, query, where, serverTimestamp, writeBatch
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { raflariDinle, katalogDinle } from "./veri.js?v=20261219";
+import { arayuzHazirla, toast, onayIste, girdiIste, kacisEt, sayiBicimle, ondalikOku, BarkodTarayici } from "./utils.js";
+
+arayuzHazirla();
+const $ = (id) => document.getElementById(id);
+const DURUM = { sayimda: ["Sayılıyor", "badge-amber"], bitti: ["Sayım bitti", "badge-blue"], onaylandi: ["Onaylandı", "badge-green"] };
+const bugun = () => new Date().toLocaleDateString("sv-SE");
+const gunYaz = (g) => { if (!g) return ""; const [y, a, d] = String(g).slice(0, 10).split("-"); return `${d}.${a}.${y}`; };
+const saatYaz = (v) => { const d = v?.toDate ? v.toDate() : null; return d ? d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) : ""; };
+const yuv = (x) => Math.round((Number(x) || 0) * 1000) / 1000;
+const n = (x) => sayiBicimle(yuv(x));
+const tl = (x) => sayiBicimle(Math.round((Number(x) || 0) * 100) / 100);
+const norm = (s) => String(s || "").toLocaleLowerCase("tr").replace(/\s+/g, " ").trim();
+const rozet = (d) => { const x = DURUM[d] || [d, "badge-gray"]; return `<span class="badge ${x[1]}">${x[0]}</span>`; };
+
+let ben = null, rol = "", uid = "", admin = false;
+let katalog = [], raflar = [], barkodMap = new Map();
+let dinleyiciler = [];
+const temizle = () => { dinleyiciler.forEach((f) => { try { f(); } catch (e) { /* yok */ } }); dinleyiciler = []; };
+
+let basladi = false;
+sayfaKorumasi(["admin", "depocu", "fabrika", "sube"], (k) => {
+  if (basladi) return; basladi = true;
+  ben = k; rol = k.rol; admin = rol === "admin"; uid = auth.currentUser?.uid || k.uid || "";
+  $("kullaniciAdi").textContent = k.subeAdi || k.ad || ""; $("rolEtiketi").textContent = rol;
+  katalogDinle((l) => { katalog = l.filter((u) => u.aktif !== false); });
+  if (rol === "admin" || rol === "depocu") raflariDinle((l) => { raflar = l.sort((a, b) => String(a.ad).localeCompare(String(b.ad), "tr", { numeric: true })); });
+  onSnapshot(collection(db, "barkodlar"), (s) => { barkodMap = new Map(s.docs.filter((d) => d.id !== "_sayac").map((d) => [d.id, d.data()])); }, () => {});
+  if (admin) yonetimListesi(); else sayanGiris();
+});
+$("cikisBtn").onclick = async () => { await signOut(auth); location.href = "index.html"; };
+
+/* ============================================================================
+   ADMIN
+   ============================================================================ */
+function yonetimListesi() {
+  temizle(); tarayiciKapat();
+  $("baslik").textContent = "Genel Sayım"; $("altBaslik").textContent = "Merkez, fabrika ve şubelerin genel sayımı. Sayanlar Mikro stoğunu görmez.";
+  $("yeniBtn").classList.remove("u-hidden"); $("geriBtn").classList.add("u-hidden");
+  $("yeniBtn").onclick = yeniSayimModal;
+  dinleyiciler.push(onSnapshot(collection(db, "genelSayimlar"), (s) => {
+    const l = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => String(b.tarih).localeCompare(String(a.tarih)));
+    $("icerik").innerHTML = !l.length ? '<div class="empty-state"><div class="empty-state__title">Henüz genel sayım yok</div><div class="empty-state__text">"+ Yeni genel sayım" ile başlayın.</div></div>'
+      : l.map((g) => `<div class="gs ${g.durum === "kapandi" ? "onaylandi" : "sayimda"}"><div class="gs-ust"><div>
+          <div class="gs-ad">${kacisEt(g.ad)} ${g.durum === "kapandi" ? '<span class="badge badge-green">Kapandı</span>' : '<span class="badge badge-amber">Açık</span>'}</div>
+          <div class="gs-alt">Sayım günü ${gunYaz(g.tarih)} · ${(g.yerler || []).length} yer · açan ${kacisEt(g.olusturan || "")}</div></div>
+          <button class="btn btn-primary btn-sm" data-ac="${g.id}">Aç</button></div></div>`).join("");
+    $("icerik").querySelectorAll("[data-ac]").forEach((b) => b.onclick = () => sayimDetay(b.dataset.ac));
+  }, (e) => { $("icerik").innerHTML = `<div class="u-text-soft">Okunamadı: ${kacisEt(e.code || e.message)} — Firestore kuralları eklendi mi?</div>`; }));
+}
+
+async function yeniSayimModal() {
+  const root = $("modalRoot");
+  let subeler = [];
+  try {
+    const s = await getDocs(query(collection(db, "kullanicilar"), where("rol", "==", "sube")));
+    subeler = s.docs.map((d) => ({ uid: d.id, ...d.data() })).sort((a, b) => (a.subeAdi || a.ad || "").localeCompare(b.subeAdi || b.ad || "", "tr"));
+  } catch (e) { toast("Şube listesi okunamadı: " + (e.code || e.message), "error"); }
+  root.innerHTML = `<div class="modal-backdrop" data-role="backdrop"><div class="modal" style="max-width:640px;">
+    <h3>Yeni genel sayım</h3>
+    <div class="input-row"><div class="field"><label>Adı</label><input class="input" id="gsAd" value="${new Date().getFullYear()} yıl sonu sayımı" /></div>
+      <div class="field"><label>Sayım günü</label><input class="input" type="date" id="gsTarih" value="${bugun()}" /></div></div>
+    <p class="u-text-soft" style="font-size:12.5px;margin:0 0 8px;">Mikro stoğu bu günün <b>sonu</b> itibarıyla alınır. Merkez ve fabrikada işlem durmuş olmalı; şubeler kapanıştan sonra sayar.</p>
+    <div style="max-height:45vh;overflow:auto;border:1px solid var(--color-border);border-radius:8px;padding:8px 10px;">
+      <label style="display:block;padding:4px 0;"><input type="checkbox" data-yer="merkez" checked /> <b>Merkez depo (99)</b></label>
+      <label style="display:block;padding:4px 0;"><input type="checkbox" data-yer="fabrika" checked /> <b>Fabrika (102)</b></label>
+      <div style="margin:6px 0 2px;font-size:12px;color:var(--color-ink-soft);">Şubeler <a href="#" id="gsHepsi" style="margin-left:6px;">hepsini seç</a></div>
+      ${subeler.map((s) => `<label style="display:block;padding:3px 0;"><input type="checkbox" data-yer="${s.uid}" ${s.franchisee ? "" : "checked"} /> ${kacisEt(s.subeAdi || s.ad || s.uid)} ${s.franchisee ? '<span class="badge badge-gray">Franchise</span>' : ""}</label>`).join("")}
+    </div>
+    <div class="modal__actions"><button class="btn btn-ghost" data-role="iptal">Vazgeç</button><button class="btn btn-primary" data-role="ok">Sayımı başlat</button></div></div></div>`;
+  const kapat = () => { root.innerHTML = ""; };
+  root.querySelector('[data-role="iptal"]').onclick = kapat;
+  $("gsHepsi").onclick = (e) => { e.preventDefault(); root.querySelectorAll("[data-yer]").forEach((c) => { c.checked = true; }); };
+  root.querySelector('[data-role="ok"]').onclick = async (ev) => {
+    const ad = $("gsAd").value.trim(), tarih = $("gsTarih").value;
+    const secili = [...root.querySelectorAll("[data-yer]:checked")].map((c) => c.dataset.yer);
+    if (!ad || !tarih || !secili.length) { toast("Ad, gün ve en az bir yer seçin.", "error"); return; }
+    ev.target.disabled = true;
+    try {
+      const g = await addDoc(collection(db, "genelSayimlar"), { ad, tarih, durum: "acik", olusturan: ben.ad || "", olusturma: serverTimestamp(), yerler: secili });
+      const b = writeBatch(db);
+      for (const y of secili) {
+        const s = subeler.find((x) => x.uid === y);
+        const tip = y === "merkez" ? "merkez" : y === "fabrika" ? "fabrika" : "sube";
+        b.set(doc(db, "genelSayimYerleri", `${g.id}_${y}`), {
+          gid: g.id, sayimAd: ad, tarih, tip, subeId: tip === "sube" ? y : "", subeAdi: s ? (s.subeAdi || s.ad || "") : "",
+          ad: tip === "merkez" ? "Merkez depo" : tip === "fabrika" ? "Fabrika" : (s?.subeAdi || s?.ad || y), durum: "sayimda", bitenBolgeler: [], tekrar: [], olusturma: serverTimestamp()
+        });
+      }
+      await b.commit();
+      kapat(); toast("Genel sayım başladı. Sayanlar telefonda Genel Sayım sayfasını açsın.", "success", 5000);
+      sayimDetay(g.id);
+    } catch (e) { ev.target.disabled = false; toast(e.code || e.message, "error"); }
+  };
+}
+
+let detayGid = null;
+function sayimDetay(gid) {
+  temizle(); tarayiciKapat(); detayGid = gid;
+  $("yeniBtn").classList.add("u-hidden"); $("geriBtn").classList.remove("u-hidden"); $("geriBtn").onclick = yonetimListesi;
+  let g = null, yerler = [], satirlar = [];
+  const ciz = () => {
+    if (!g) return;
+    $("baslik").textContent = g.ad; $("altBaslik").textContent = `Sayım günü ${gunYaz(g.tarih)} · Mikro stoğu bu günün sonuna göre karşılaştırılır.`;
+    const ist = new Map();
+    for (const s of satirlar) {
+      const x = ist.get(s.yerKey) || { kayit: 0, urun: new Set(), sayan: new Set(), son: 0 };
+      x.kayit++; x.urun.add(s.kod); x.sayan.add(s.sayan || ""); x.son = Math.max(x.son, s.tarih?.seconds || 0);
+      ist.set(s.yerKey, x);
+    }
+    const top = { kayit: satirlar.length, bitti: yerler.filter((y) => y.durum !== "sayimda").length, onay: yerler.filter((y) => y.durum === "onaylandi").length };
+    $("icerik").innerHTML = `<div class="ozet">${[["Yer", yerler.length], ["Sayımı biten", top.bitti], ["Onaylanan", top.onay], ["Toplam kayıt", top.kayit]]
+      .map(([e, v]) => `<div class="kutu"><div class="sayi">${v}</div><div class="etiket">${e}</div></div>`).join("")}</div>
+      <div class="u-flex" style="gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+        <button class="btn btn-ghost btn-sm" id="gsExcel">⬇ Excel (tüm yerler, farklar)</button>
+        ${g.durum !== "kapandi" ? '<button class="btn btn-ghost btn-sm" id="gsKapat">Sayımı kapat</button>' : ""}
+        ${!satirlar.length ? '<button class="btn btn-danger btn-sm" id="gsSil">Sil</button>' : ""}</div>
+      <div class="yer-izgara">${yerler.map((y) => {
+        const x = ist.get(y.id) || { kayit: 0, urun: new Set(), sayan: new Set(), son: 0 };
+        const f = y.fark || {}, m = y.mikroSayim || {};
+        const eski = f.durum === "tamam" && x.son && f.bitis?.seconds && x.son > f.bitis.seconds;   // farktan sonra yeni kayıt girilmiş
+        const fy = f.durum === "tamam" ? `<span class="badge ${Math.abs(f.toplamFark || 0) > 0.005 ? "badge-red" : "badge-green"}">Fark ${tl(f.toplamFark)} ₺ · ${f.farkliKalem} ürün</span>${f.sayilmayan ? ` <span class="badge badge-amber">${f.sayilmayan} sayılmayan stoklu</span>` : ""}`
+          : f.durum === "bekliyor" || f.durum === "isleniyor" ? '<span class="badge badge-blue">Fark hesaplanıyor…</span>' : f.durum === "hata" ? `<span class="badge badge-red" title="${kacisEt(f.mesaj || "")}">Fark hatası</span>` : "";
+        const my = m.durum === "tamam" ? `<span class="badge badge-green">Mikro fişi: ${kacisEt(m.evrak)}</span>` : m.durum === "bekliyor" || m.durum === "isleniyor" ? '<span class="badge badge-blue">Mikro\'ya yazılıyor…</span>'
+          : m.durum === "hata" ? '<span class="badge badge-red">Mikro hatası</span>' : "";
+        return `<div class="gs ${y.durum}"><div class="gs-ad">${kacisEt(y.ad)} ${rozet(y.durum)}</div>
+          <div class="gs-alt">${x.kayit} kayıt · ${x.urun.size} ürün · ${x.sayan.size} kişi${x.son ? " · son " + saatYaz({ toDate: () => new Date(x.son * 1000) }) : ""}${y.tekrar?.length ? ` · <b>${y.tekrar.length} ürün 2. sayımda</b>` : ""}</div>
+          <div class="gs-alt" style="margin-top:5px;">${fy} ${my}</div>
+          ${eski ? '<div class="gs-alt" style="color:var(--color-red);">Farklar hesaplandıktan sonra yeni kayıt girildi; onaydan önce yeniden hesaplayın.</div>' : ""}
+          ${f.durum === "hata" ? `<div class="gs-alt" style="color:var(--color-red);">${kacisEt(f.mesaj || "")}</div>` : ""}${m.durum === "hata" ? `<div class="gs-alt" style="color:var(--color-red);">${kacisEt(m.mesaj || "")}</div>` : ""}
+          <div class="gs-btn">
+            ${y.durum !== "onaylandi" ? `<button class="btn btn-ghost btn-sm" data-say="${y.id}">Say</button>` : ""}
+            <button class="btn btn-ghost btn-sm" data-hesap="${y.id}">${f.durum === "tamam" ? "↻ Farkı yeniden hesapla" : "Farkları hesapla"}</button>
+            ${f.durum === "tamam" ? `<button class="btn btn-ghost btn-sm" data-farklar="${y.id}">Farklar</button>` : ""}
+            ${y.durum === "sayimda" ? `<button class="btn btn-ghost btn-sm" data-bitir="${y.id}">Sayımı bitir</button>` : ""}
+            ${y.durum === "bitti" ? `<button class="btn btn-ghost btn-sm" data-yenidenac="${y.id}">Yeniden aç</button>` : ""}
+            ${y.durum !== "onaylandi" && f.durum === "tamam" && !eski ? `<button class="btn btn-primary btn-sm" data-onay="${y.id}">Onayla → Mikro</button>` : ""}
+            ${m.durum === "hata" ? `<button class="btn btn-ghost btn-sm" data-mikrotekrar="${y.id}">↻ Mikro'ya tekrar</button>` : ""}
+          </div></div>`;
+      }).join("")}</div>`;
+    const yer = (id) => yerler.find((y) => y.id === id);
+    $("icerik").querySelectorAll("[data-say]").forEach((b) => b.onclick = () => sayimEkrani(yer(b.dataset.say)));
+    $("icerik").querySelectorAll("[data-hesap]").forEach((b) => b.onclick = async () => { await updateDoc(doc(db, "genelSayimYerleri", b.dataset.hesap), { fark: { durum: "bekliyor", istek: serverTimestamp() } }); toast("Mikro'dan okunuyor…", "info"); });
+    $("icerik").querySelectorAll("[data-farklar]").forEach((b) => b.onclick = () => farklarModal(yer(b.dataset.farklar)));
+    $("icerik").querySelectorAll("[data-bitir]").forEach((b) => b.onclick = async () => {
+      if (!(await onayIste({ baslik: "Sayımı bitir", metin: `${yer(b.dataset.bitir).ad} sayımı bitirilsin mi? Sayanlar artık kayıt ekleyemez. Farklar hesaplanacak.`, onayMetni: "Bitir" }))) return;
+      await updateDoc(doc(db, "genelSayimYerleri", b.dataset.bitir), { durum: "bitti", bitiren: ben.ad || "", bitisTarihi: serverTimestamp(), fark: { durum: "bekliyor", istek: serverTimestamp() } });
+    });
+    $("icerik").querySelectorAll("[data-yenidenac]").forEach((b) => b.onclick = async () => { await updateDoc(doc(db, "genelSayimYerleri", b.dataset.yenidenac), { durum: "sayimda" }); toast("Yeniden sayıma açıldı.", "info"); });
+    $("icerik").querySelectorAll("[data-onay]").forEach((b) => b.onclick = () => onayModal(yer(b.dataset.onay)));
+    $("icerik").querySelectorAll("[data-mikrotekrar]").forEach((b) => b.onclick = async () => { await updateDoc(doc(db, "genelSayimYerleri", b.dataset.mikrotekrar), { "mikroSayim.durum": "bekliyor", "mikroSayim.mesaj": "" }); });
+    if ($("gsKapat")) $("gsKapat").onclick = async () => {
+      const acik = yerler.filter((y) => y.durum !== "onaylandi");
+      if (!(await onayIste({ baslik: "Sayımı kapat", metin: acik.length ? `${acik.length} yer henüz onaylanmadı. Yine de kapatılsın mı? (Kayıtlar silinmez.)` : "Genel sayım kapatılsın mı?", onayMetni: "Kapat" }))) return;
+      await updateDoc(doc(db, "genelSayimlar", gid), { durum: "kapandi" });
+    };
+    if ($("gsSil")) $("gsSil").onclick = async () => {
+      if (!(await onayIste({ baslik: "Sil", metin: "Hiç kayıt yok. Genel sayım silinsin mi?", onayMetni: "Sil", tehlikeli: true }))) return;
+      const b = writeBatch(db); yerler.forEach((y) => b.delete(doc(db, "genelSayimYerleri", y.id))); b.delete(doc(db, "genelSayimlar", gid)); await b.commit();
+      yonetimListesi();
+    };
+    $("gsExcel").onclick = () => excelTum(g, yerler, satirlar);
+  };
+  dinleyiciler.push(onSnapshot(doc(db, "genelSayimlar", gid), (s) => { g = s.exists() ? { id: s.id, ...s.data() } : null; ciz(); }));
+  dinleyiciler.push(onSnapshot(query(collection(db, "genelSayimYerleri"), where("gid", "==", gid)), (s) => {
+    const sira = { merkez: 0, fabrika: 1, sube: 2 };
+    yerler = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (sira[a.tip] - sira[b.tip]) || String(a.ad).localeCompare(String(b.ad), "tr"));
+    ciz();
+  }));
+  dinleyiciler.push(onSnapshot(query(collection(db, "genelSayimSatirlari"), where("gid", "==", gid)), (s) => { satirlar = s.docs.map((d) => ({ id: d.id, ...d.data() })); ciz(); }));
+}
+
+async function farkVerisi(yerId) {
+  const s = await getDoc(doc(db, "genelSayimFarklari", yerId));
+  if (!s.exists()) throw new Error("Farklar henüz hesaplanmadı.");
+  return s.data();
+}
+async function farklarModal(y) {
+  let f;
+  try { f = await farkVerisi(y.id); } catch (e) { toast(e.message, "error"); return; }
+  const root = $("modalRoot");
+  let filtre = "fark", ara = "";
+  const satirHtml = () => {
+    const a = norm(ara);
+    let l = f.kalemler.filter((k) => !a || norm(k.ad + " " + k.kod).includes(a));
+    if (filtre === "fark") l = l.filter((k) => Math.abs(k.fark) > 0.0005);
+    if (filtre === "buyuk") l = l.filter((k) => Math.abs(k.tutar) >= 500 || (k.mikro ? Math.abs(k.fark / k.mikro) > 0.1 : Math.abs(k.fark) > 0.0005));
+    l = [...l].sort((p, q) => Math.abs(q.tutar) - Math.abs(p.tutar));
+    const sayilmayan = filtre === "sayilmayan";
+    if (sayilmayan) {
+      const s = f.sayilmayan.filter((k) => !a || norm(k.ad + " " + k.kod).includes(a));
+      return `<table class="data-table kucuk-tablo"><thead><tr><th>Kod</th><th>Ürün</th><th class="sayi-h">Mikro stoğu</th><th class="sayi-h">Tutar</th><th>2. sayım</th></tr></thead><tbody>
+        ${s.map((k) => `<tr><td class="u-mono">${kacisEt(k.kod)}</td><td>${kacisEt(k.ad)}</td><td class="sayi-h">${n(k.mikro)} ${kacisEt(k.birim)}</td><td class="sayi-h eksi">${tl(k.tutar)}</td>
+          <td><input type="checkbox" data-tk="${kacisEt(k.kod)}" ${y.tekrar?.includes(k.kod) ? "checked" : ""} /></td></tr>`).join("") || '<tr><td colspan="5" class="u-text-soft">Yok.</td></tr>'}</tbody></table>`;
+    }
+    return `<table class="data-table kucuk-tablo"><thead><tr><th>Kod</th><th>Ürün</th><th class="sayi-h">Sayılan</th><th class="sayi-h">Mikro</th><th class="sayi-h">Fark</th><th class="sayi-h">Tutar</th><th>2. sayım</th></tr></thead><tbody>
+      ${l.map((k) => `<tr class="${Math.abs(k.fark) > 0.0005 ? (k.tutar < 0 ? "row-missing" : "row-checked") : ""}"><td class="u-mono">${kacisEt(k.kod)}</td><td>${kacisEt(k.ad)}${k.tur2 ? ' <span class="badge badge-blue">2. sayım</span>' : ""}<br><small class="u-text-soft">${k.kayit} kayıt${k.ikinci !== null && k.ikinci !== undefined ? ` · 1.: ${n(k.ilk)} · 2.: ${n(k.ikinci)}` : ""}</small></td>
+        <td class="sayi-h"><b>${n(k.sayilan)}</b> ${kacisEt(k.birim)}</td><td class="sayi-h">${n(k.mikro)}</td>
+        <td class="sayi-h ${k.fark < -0.0005 ? "eksi" : k.fark > 0.0005 ? "arti" : ""}">${Math.abs(k.fark) > 0.0005 ? (k.fark > 0 ? "+" : "") + n(k.fark) : "✓"}</td>
+        <td class="sayi-h ${k.tutar < 0 ? "eksi" : k.tutar > 0 ? "arti" : ""}">${tl(k.tutar)}</td>
+        <td><input type="checkbox" data-tk="${kacisEt(k.kod)}" ${y.tekrar?.includes(k.kod) ? "checked" : ""} /></td></tr>`).join("") || '<tr><td colspan="7" class="u-text-soft">Yok.</td></tr>'}</tbody></table>`;
+  };
+  root.innerHTML = `<div class="modal-backdrop" data-role="backdrop"><div class="modal" style="max-width:1000px;">
+    <h3>${kacisEt(y.ad)} — farklar <span class="u-text-soft" style="font-size:12.5px;">(depo ${f.depo}, ${gunYaz(f.tarih)} gün sonu)</span></h3>
+    <div class="ozet">${[["Sayılan ürün", f.kalemler.length], ["Farklı", f.farkliKalem], ["Eksik tutar", tl(f.toplamEksi) + " ₺"], ["Fazla tutar", tl(f.toplamArti) + " ₺"], ["Net fark", tl(f.toplamFark) + " ₺"], ["Sayılmayan stoklu", f.sayilmayan.length]]
+      .map(([e, v]) => `<div class="kutu"><div class="sayi" style="font-size:16px;">${v}</div><div class="etiket">${e}</div></div>`).join("")}</div>
+    <div class="u-flex" style="gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+      <select class="select" id="fFiltre" style="max-width:240px;"><option value="fark">Sadece farklı olanlar</option><option value="buyuk">Büyük farklar (≥500 ₺ ya da %10)</option><option value="hepsi">Hepsi</option><option value="sayilmayan">Sayılmayan ama Mikro'da stoğu olan</option></select>
+      <input class="input" id="fAra" placeholder="Ürün ara…" style="max-width:220px;" />
+    </div>
+    <div class="table-wrap" style="max-height:52vh;overflow:auto;" id="fTablo">${satirHtml()}</div>
+    <p class="u-text-soft" style="font-size:12px;">"2. sayım" işaretlenen ürünler sayanların ekranında kırmızı listede çıkar; ikinci sayım yapılırsa o geçerli olur. Hesap: ${f.hesapZamani?.toDate ? f.hesapZamani.toDate().toLocaleString("tr-TR") : ""}</p>
+    <div class="modal__actions"><button class="btn btn-ghost" data-role="excel">⬇ Excel</button><button class="btn btn-ghost" data-role="iptal">Kapat</button>
+      ${y.durum !== "onaylandi" ? '<button class="btn btn-primary" data-role="tekrar">İşaretlileri 2. sayıma gönder</button>' : ""}</div></div></div>`;
+  const kapat = () => { root.innerHTML = ""; };
+  root.querySelector('[data-role="iptal"]').onclick = kapat;
+  root.querySelector('[data-role="backdrop"]').onclick = (e) => { if (e.target.dataset.role === "backdrop") kapat(); };
+  const secim = new Set(y.tekrar || []);
+  const bagla = () => root.querySelectorAll("[data-tk]").forEach((c) => c.onchange = () => { c.checked ? secim.add(c.dataset.tk) : secim.delete(c.dataset.tk); });
+  bagla();
+  $("fFiltre").onchange = () => { filtre = $("fFiltre").value; $("fTablo").innerHTML = satirHtml(); bagla(); };
+  $("fAra").oninput = () => { ara = $("fAra").value; $("fTablo").innerHTML = satirHtml(); bagla(); };
+  root.querySelector('[data-role="excel"]').onclick = () => excelFark(y, f);
+  const tb = root.querySelector('[data-role="tekrar"]');
+  if (tb) tb.onclick = async () => {
+    await updateDoc(doc(db, "genelSayimYerleri", y.id), { tekrar: [...secim], durum: secim.size ? "sayimda" : y.durum });
+    kapat(); toast(secim.size ? `${secim.size} ürün ikinci sayıma gönderildi, sayım yeniden açıldı.` : "İkinci sayım listesi temizlendi.", "success");
+  };
+}
+
+async function onayModal(y) {
+  let f;
+  try { f = await farkVerisi(y.id); } catch (e) { toast(e.message, "error"); return; }
+  const root = $("modalRoot");
+  root.innerHTML = `<div class="modal-backdrop" data-role="backdrop"><div class="modal" style="max-width:560px;">
+    <h3>Onayla — ${kacisEt(y.ad)}</h3>
+    <p style="font-size:13.5px;">${f.kalemler.length} ürünün sayılan miktarı Mikro'ya <b>sayım sonuçları fişi</b> olarak yazılacak (depo ${f.depo}, ${gunYaz(f.tarih)}).
+      Net fark: <b class="${f.toplamFark < 0 ? "eksi" : "arti"}">${tl(f.toplamFark)} ₺</b>.</p>
+    ${f.sayilmayan.length ? `<label style="display:block;font-size:13.5px;background:var(--color-amber-bg);padding:10px;border-radius:8px;"><input type="checkbox" id="oSifir" />
+      Sayılmayan ama Mikro'da stoğu olan <b>${f.sayilmayan.length} ürünü</b> 0 olarak yaz (${tl(f.sayilmayanTutar)} ₺). İşaretlemezseniz onların stoğu Mikro'da olduğu gibi kalır.</label>` : ""}
+    ${y.durum === "sayimda" ? '<p style="color:var(--color-red);font-size:13px;">Bu yerde sayım hâlâ açık. Onaylayınca kapanır.</p>' : ""}
+    <p class="u-text-soft" style="font-size:12.5px;">Fiş yazıldıktan sonra Mikro'da "sayım sonuçlarını stoklara aktar" her zamanki gibi yapılır.</p>
+    <div class="modal__actions"><button class="btn btn-ghost" data-role="iptal">Vazgeç</button><button class="btn btn-primary" data-role="ok">Onayla ve Mikro'ya yaz</button></div></div></div>`;
+  const kapat = () => { root.innerHTML = ""; };
+  root.querySelector('[data-role="iptal"]').onclick = kapat;
+  root.querySelector('[data-role="ok"]').onclick = async (ev) => {
+    ev.target.disabled = true;
+    try {
+      await updateDoc(doc(db, "genelSayimYerleri", y.id), { durum: "onaylandi", sifirla: !!$("oSifir")?.checked, onaylayan: ben.ad || "", onayTarihi: serverTimestamp(),
+        mikroSayim: { durum: "bekliyor", istek: serverTimestamp() } });
+      kapat(); toast("Onaylandı, Mikro'ya sayım fişi yazılıyor.", "success");
+    } catch (e) { ev.target.disabled = false; toast(e.code || e.message, "error"); }
+  };
+}
+
+function excelFark(y, f) {
+  if (!window.XLSX) return;
+  const s1 = [["Kod", "Ürün", "Birim", "Sayılan", "1. sayım", "2. sayım", "Mikro (gün sonu)", "Fark", "Birim fiyat", "Fark tutarı", "Kayıt"]]
+    .concat(f.kalemler.map((k) => [k.kod, k.ad, k.birim, k.sayilan, k.ilk, k.ikinci ?? "", k.mikro, k.fark, k.birimFiyat, k.tutar, k.kayit]));
+  const s2 = [["Kod", "Ürün", "Birim", "Mikro stoğu", "Birim fiyat", "Tutar"]].concat(f.sayilmayan.map((k) => [k.kod, k.ad, k.birim, k.mikro, k.birimFiyat, k.tutar]));
+  const wb = window.XLSX.utils.book_new();
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(s1), "Sayılanlar");
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(s2), "Sayılmayan stoklu");
+  window.XLSX.writeFile(wb, `genel_sayim_${y.ad}_${f.tarih}.xlsx`.replace(/[^\wğüşıöçĞÜŞİÖÇ.-]+/g, "_"));
+}
+async function excelTum(g, yerler, satirlar) {
+  if (!window.XLSX) return;
+  const wb = window.XLSX.utils.book_new();
+  const ozet = [["Yer", "Durum", "Kayıt", "Sayılan ürün", "Farklı ürün", "Eksik tutar", "Fazla tutar", "Net fark", "Sayılmayan stoklu", "Mikro fişi"]];
+  const tum = [["Yer", "Kod", "Ürün", "Birim", "Sayılan", "Mikro", "Fark", "Tutar"]];
+  for (const y of yerler) {
+    let f = null;
+    try { f = await farkVerisi(y.id); } catch (e) { /* hesaplanmamış */ }
+    ozet.push([y.ad, (DURUM[y.durum] || [y.durum])[0], satirlar.filter((s) => s.yerKey === y.id).length, f?.kalemler.length ?? "", f?.farkliKalem ?? "", f?.toplamEksi ?? "", f?.toplamArti ?? "", f?.toplamFark ?? "", f?.sayilmayan.length ?? "", y.mikroSayim?.evrak || ""]);
+    if (f) f.kalemler.forEach((k) => tum.push([y.ad, k.kod, k.ad, k.birim, k.sayilan, k.mikro, k.fark, k.tutar]));
+  }
+  const ham = [["Yer", "Bölge", "Kod", "Ürün", "Birim", "Miktar", "Tur", "Sayan", "Saat"]]
+    .concat(satirlar.map((s) => [yerler.find((y) => y.id === s.yerKey)?.ad || s.yerKey, s.bolge || "", s.kod, s.ad, s.birim, s.miktar, s.tur || 1, s.sayan || "", s.tarih?.toDate ? s.tarih.toDate().toLocaleString("tr-TR") : ""]));
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(ozet), "Özet");
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(tum), "Farklar");
+  window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.aoa_to_sheet(ham), "Tüm kayıtlar");
+  window.XLSX.writeFile(wb, `genel_sayim_${g.tarih}.xlsx`);
+}
+
+/* ============================================================================
+   SAYAN (depocu / fabrika / şube; admin "Say" ile)
+   ============================================================================ */
+function sayanGiris() {
+  temizle();
+  $("yeniBtn").classList.add("u-hidden"); $("geriBtn").classList.add("u-hidden");
+  const k = rol === "depocu" ? [where("tip", "==", "merkez")] : rol === "fabrika" ? [where("tip", "==", "fabrika")] : [where("subeId", "==", uid)];
+  dinleyiciler.push(onSnapshot(query(collection(db, "genelSayimYerleri"), ...k, where("durum", "==", "sayimda")), (s) => {
+    const l = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => String(b.tarih).localeCompare(String(a.tarih)));
+    if (aktifYer && l.some((y) => y.id === aktifYer.id)) return;   // ekran açık, dokunma
+    if (!l.length) {
+      aktifYer = null; tarayiciKapat();
+      $("baslik").textContent = "Genel Sayım"; $("altBaslik").textContent = "";
+      $("icerik").innerHTML = '<div class="empty-state"><div class="empty-state__title">Şu an açık genel sayım yok</div><div class="empty-state__text">Merkez sayımı başlatınca burada görünür.</div></div>';
+      return;
+    }
+    sayimEkrani(l[0], true);
+  }, (e) => { $("icerik").innerHTML = `<div class="u-text-soft">Okunamadı: ${kacisEt(e.code || e.message)}</div>`; }));
+}
+
+let aktifYer = null, secUrun = null, tumSatirlar = [], bolge = "";
+function sayimEkrani(y, sayanModu = false) {
+  if (!y) return;
+  if (!sayanModu) { temizle(); $("geriBtn").classList.remove("u-hidden"); $("geriBtn").onclick = () => { aktifYer = null; tarayiciKapat(); sayimDetay(detayGid); }; $("yeniBtn").classList.add("u-hidden"); }
+  aktifYer = y; secUrun = null; tumSatirlar = [];
+  try { bolge = localStorage.getItem("gsBolge_" + y.id) || ""; } catch (e) { bolge = ""; }
+  $("baslik").textContent = `${y.ad} — sayım`; $("altBaslik").textContent = `${y.sayimAd || ""} · ${gunYaz(y.tarih)} · Mikro stoğu gösterilmez, gördüğünüzü sayın.`;
+  const merkez = y.tip === "merkez";
+  $("icerik").innerHTML = `
+    <div id="tekrarBant"></div>
+    <div class="blok">
+      <h4>Bölge</h4>
+      ${merkez ? `<div class="raf-izgara" id="rafIzgara"></div><div class="u-flex" style="gap:8px;margin-top:8px;flex-wrap:wrap;"><input class="input" id="bolgeGir" placeholder="Raf dışı alan (örn. Soğuk oda, Rampa)…" style="max-width:280px;" /><button class="btn btn-ghost btn-sm" id="bolgeBitti">✓ Bu bölge bitti</button></div>`
+        : `<div class="u-flex" style="gap:8px;flex-wrap:wrap;"><input class="input" id="bolgeGir" list="bolgeListe" placeholder="Bölge (örn. Ön raf, Depo, Soğuk oda)…" style="max-width:300px;" /><datalist id="bolgeListe"></datalist><button class="btn btn-ghost btn-sm" id="bolgeBitti">✓ Bu bölge bitti</button></div>`}
+      <div class="u-text-soft" style="font-size:12.5px;margin-top:6px;" id="bolgeBilgi"></div>
+    </div>
+    <div class="blok">
+      <h4>Ürün</h4>
+      <div class="say-ust"><div style="flex:1;min-width:220px;position:relative;"><input class="input" id="urunAra" placeholder="Barkod okutun ya da ürün adı / kodu yazın…" autocomplete="off" />
+        <div class="ara-sonuc u-hidden" id="urunSonuc"></div></div><button class="btn btn-ghost" id="kameraBtn" type="button">📷 Okut</button></div>
+      <div id="tarayici" class="u-hidden"></div>
+      <div id="urunKutu"></div>
+    </div>
+    <div class="blok"><h4>Son kayıtlarım</h4><div id="kayitlarim" class="u-text-soft" style="font-size:13px;">Henüz kayıt yok.</div></div>
+    ${sayanModu ? '<div style="text-align:right;"><button class="btn btn-ghost" id="hepsiBitti">Sayımımız bitti, merkeze bildir</button></div>' : ""}`;
+
+  // Bölge
+  const bolgeCiz = () => {
+    const benimBolge = new Map();
+    tumSatirlar.forEach((s) => benimBolge.set(s.bolge || "", (benimBolge.get(s.bolge || "") || 0) + 1));
+    const biten = new Set(aktifYer.bitenBolgeler || []);
+    if (merkez && $("rafIzgara")) {
+      $("rafIzgara").innerHTML = raflar.map((r) => `<div class="raf-k ${biten.has(r.ad) ? "bitti" : benimBolge.get(r.ad) ? "var" : ""} ${bolge === r.ad ? "secili" : ""}" data-raf="${kacisEt(r.ad)}"><b>${kacisEt(r.ad)}</b>${benimBolge.get(r.ad) || 0}</div>`).join("") || '<span class="u-text-soft">Raf tanımı yok.</span>';
+      $("rafIzgara").querySelectorAll("[data-raf]").forEach((d) => d.onclick = () => { bolgeSec(d.dataset.raf); });
+      const sayilan = raflar.filter((r) => benimBolge.get(r.ad)).length;
+      $("bolgeBilgi").innerHTML = `Seçili: <b>${kacisEt(bolge || "—")}</b> · ${sayilan}/${raflar.length} rafta kayıt var · ${biten.size} bölge bitti`;
+    } else {
+      if ($("bolgeListe")) $("bolgeListe").innerHTML = [...benimBolge.keys()].filter(Boolean).map((b) => `<option value="${kacisEt(b)}">`).join("");
+      $("bolgeBilgi").innerHTML = `Seçili: <b>${kacisEt(bolge || "—")}</b>${biten.size ? ` · bitenler: ${kacisEt([...biten].join(", "))}` : ""}`;
+    }
+  };
+  const bolgeSec = (b) => { bolge = b; try { localStorage.setItem("gsBolge_" + y.id, b); } catch (e) { /* yok */ } if ($("bolgeGir") && !raflar.some((r) => r.ad === b)) $("bolgeGir").value = b; bolgeCiz(); $("urunAra").focus(); };
+  $("bolgeGir").value = merkez && raflar.some((r) => r.ad === bolge) ? "" : bolge;
+  $("bolgeGir").onchange = () => bolgeSec($("bolgeGir").value.trim());
+  $("bolgeBitti").onclick = async () => {
+    if (!bolge) { toast("Önce bölge seçin.", "error"); return; }
+    try { await updateDoc(doc(db, "genelSayimYerleri", y.id), { bitenBolgeler: [...new Set([...(aktifYer.bitenBolgeler || []), bolge])] }); toast(`✓ ${bolge} bitti.`, "success"); }
+    catch (e) { toast(e.code || e.message, "error"); }
+  };
+  if ($("hepsiBitti")) $("hepsiBitti").onclick = async () => {
+    if (!(await onayIste({ baslik: "Sayım bitti mi?", metin: "Bütün bölgeler sayıldıysa merkeze bildirin. Bundan sonra kayıt eklenemez (merkez yeniden açabilir).", onayMetni: "Bitti, bildir" }))) return;
+    try { await updateDoc(doc(db, "genelSayimYerleri", y.id), { durum: "bitti", bitiren: ben.subeAdi || ben.ad || "", bitisTarihi: serverTimestamp() }); toast("Merkeze bildirildi. Teşekkürler!", "success"); }
+    catch (e) { toast(e.code || e.message, "error"); }
+  };
+
+  // Yer belgesi canlı (ikinci sayım listesi, biten bölgeler, durum)
+  dinleyiciler.push(onSnapshot(doc(db, "genelSayimYerleri", y.id), (s) => {
+    if (!s.exists() || !$("tekrarBant") || aktifYer?.id !== s.id) return;
+    aktifYer = { id: s.id, ...s.data() };
+    if (aktifYer.durum !== "sayimda") {
+      $("tekrarBant").innerHTML = `<div class="tekrar-bant">Bu yerin sayımı ${aktifYer.durum === "onaylandi" ? "onaylandı" : "bitti"}. Kayıt eklenemez.</div>`;
+      $("urunAra").disabled = true; $("kameraBtn").disabled = true;
+    } else { $("urunAra").disabled = false; $("kameraBtn").disabled = false; tekrarCiz(); }
+    bolgeCiz();
+  }));
+  // Bu yerin bütün kayıtları (kör: sadece sayılanlar)
+  const kos = admin ? [] : rol === "sube" ? [where("subeId", "==", uid)] : [where("yerTip", "==", y.tip)];
+  dinleyiciler.push(onSnapshot(query(collection(db, "genelSayimSatirlari"), where("yerKey", "==", y.id), ...kos), (s) => {
+    if (!$("kayitlarim") || aktifYer?.id !== y.id) return;
+    tumSatirlar = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+    kayitlarimCiz(); bolgeCiz(); tekrarCiz();
+    if (secUrun) urunKutuCiz();
+  }, (e) => toast("Kayıtlar okunamadı: " + (e.code || e.message), "error")));
+
+  // Ürün arama / barkod
+  let z = null;
+  $("urunAra").oninput = () => {
+    clearTimeout(z);
+    const q = $("urunAra").value.trim(), el = $("urunSonuc");
+    if (q.length < 2 || /^\d{8,}$/.test(q)) { el.classList.add("u-hidden"); return; }
+    const nq = norm(q);
+    const yerel = katalog.filter((u) => norm(`${u.ad} ${u.stokKodu || u.kod || ""}`).includes(nq)).slice(0, 15).map((u) => ({ kod: u.stokKodu || u.kod || "", ad: u.ad, birim: u.birim || "" })).filter((u) => u.kod);
+    const yaz = (l, alt) => {
+      el.classList.remove("u-hidden");
+      el.innerHTML = l.map((u, i) => `<div data-i="${i}"><b>${kacisEt(u.ad)}</b> <span class="u-mono u-text-soft">${kacisEt(u.kod)}</span> <span class="u-text-soft">${kacisEt(u.birim)}</span></div>`).join("") + (alt ? `<div class="u-text-soft" style="cursor:default;">${alt}</div>` : "");
+      el.querySelectorAll("[data-i]").forEach((d) => d.onclick = () => { urunSec(l[Number(d.dataset.i)]); $("urunAra").value = ""; el.classList.add("u-hidden"); });
+    };
+    yaz(yerel, "Mikro'da aranıyor…");
+    z = setTimeout(async () => {
+      try {
+        const r = await mikroSor("stok", { ara: q });
+        if ($("urunAra").value.trim() !== q) return;
+        const kodlar = new Set(yerel.map((u) => u.kod));
+        yaz([...yerel, ...(r.stoklar || []).filter((u) => !kodlar.has(u.kod))], (r.stoklar || []).length ? "" : "Başka sonuç yok.");
+      } catch (e) { if ($("urunAra").value.trim() === q) yaz(yerel, yerel.length ? "" : "Bulunamadı."); }
+    }, 600);
+  };
+  $("urunAra").onkeydown = (e) => {
+    if (e.key !== "Enter") return;
+    const q = $("urunAra").value.trim();
+    if (!q) return;
+    e.preventDefault();
+    const u = barkodBul(q);
+    if (u) { $("urunAra").value = ""; $("urunSonuc").classList.add("u-hidden"); urunSec(u, q); }
+    else if (/^\d{6,}$/.test(q)) { $("urunAra").value = ""; $("urunSonuc").classList.add("u-hidden"); barkodOgren(q); }
+  };
+  $("kameraBtn").onclick = async () => {
+    if (tarayici) { tarayiciKapat(); return; }
+    $("tarayici").classList.remove("u-hidden");
+    tarayici = new BarkodTarayici("tarayici");
+    let son = "", sonT = 0;
+    try {
+      await tarayici.baslat((kod) => {
+        if (kod === son && Date.now() - sonT < 2500) return; son = kod; sonT = Date.now();
+        const u = barkodBul(kod);
+        if (u) urunSec(u, kod); else barkodOgren(kod);
+      });
+      $("kameraBtn").textContent = "✕ Kamerayı kapat";
+    } catch (e) { tarayiciKapat(); toast("Kamera açılamadı.", "error"); }
+  };
+  bolgeCiz();
+}
+let tarayici = null;
+function tarayiciKapat() {
+  if (tarayici) { tarayici.durdur(); tarayici = null; }
+  if ($("tarayici")) $("tarayici").classList.add("u-hidden");
+  if ($("kameraBtn")) $("kameraBtn").textContent = "📷 Okut";
+}
+
+function barkodBul(kod) {
+  kod = String(kod || "").trim();
+  const u = katalog.find((x) => String(x.barkod || "") === kod);
+  if (u) return { kod: u.stokKodu || u.kod || "", ad: u.ad, birim: u.birim || "" };
+  const b = barkodMap.get(kod);
+  if (b) return { kod: b.kod, ad: b.ad, birim: b.birim || "" };
+  const k = katalog.find((x) => (x.stokKodu || x.kod) === kod);
+  if (k) return { kod: k.stokKodu || k.kod, ad: k.ad, birim: k.birim || "" };
+  return null;
+}
+function barkodOgren(barkod) {
+  const root = $("modalRoot");
+  root.innerHTML = `<div class="modal-backdrop" data-role="backdrop"><div class="modal" style="max-width:520px;">
+    <h3>Bu barkod hangi ürün?</h3><div class="u-mono" style="font-size:18px;margin-bottom:6px;">${kacisEt(barkod)}</div>
+    <p class="u-text-soft" style="font-size:12.5px;margin:0 0 8px;">Bir kez seçin, sistem öğrenir.</p>
+    <input class="input" id="boAra" placeholder="Ürün adı ya da kodu…" autocomplete="off" /><div class="ara-sonuc u-hidden" id="boSonuc"></div>
+    <div class="modal__actions"><button class="btn btn-ghost" data-role="iptal">Vazgeç</button></div></div></div>`;
+  const kapat = () => { root.innerHTML = ""; };
+  root.querySelector('[data-role="iptal"]').onclick = kapat;
+  const sec = async (u) => {
+    kapat();
+    try { await setDoc(doc(db, "barkodlar", barkod), { kod: u.kod, ad: u.ad, birim: u.birim || "", kaynak: "ogrenilen", ekleyen: ben.ad || ben.subeAdi || uid, tarih: serverTimestamp() }); barkodMap.set(barkod, u); }
+    catch (e) { /* yetki yoksa öğrenmeden devam */ }
+    urunSec(u, barkod);
+  };
+  let z = null;
+  $("boAra").oninput = () => {
+    clearTimeout(z);
+    const q = $("boAra").value.trim(), el = $("boSonuc");
+    if (q.length < 2) { el.classList.add("u-hidden"); return; }
+    const yerel = katalog.filter((u) => norm(`${u.ad} ${u.stokKodu || u.kod || ""}`).includes(norm(q))).slice(0, 12).map((u) => ({ kod: u.stokKodu || u.kod || "", ad: u.ad, birim: u.birim || "" })).filter((u) => u.kod);
+    const yaz = (l) => { el.classList.remove("u-hidden"); el.innerHTML = l.map((u, i) => `<div data-i="${i}"><b>${kacisEt(u.ad)}</b> <span class="u-mono u-text-soft">${kacisEt(u.kod)}</span></div>`).join("") || "<div>Bulunamadı.</div>"; el.querySelectorAll("[data-i]").forEach((d) => d.onclick = () => sec(l[Number(d.dataset.i)])); };
+    yaz(yerel);
+    z = setTimeout(async () => { try { const r = await mikroSor("stok", { ara: q }); if ($("boAra")?.value.trim() !== q) return; const k = new Set(yerel.map((u) => u.kod)); yaz([...yerel, ...(r.stoklar || []).filter((u) => !k.has(u.kod))]); } catch (e) { /* yerel kalsın */ } }, 600);
+  };
+  setTimeout(() => $("boAra")?.focus(), 50);
+}
+
+function mikroSor(tip, veri = {}, sure = 20000) {
+  return new Promise(async (coz, red) => {
+    let ref, dur = null, bitti = false;
+    const bitir = (f, v, sil) => { if (bitti) return; bitti = true; clearTimeout(zz); if (dur) dur(); f(v); if (sil) deleteDoc(ref).catch(() => {}); };
+    const zz = setTimeout(() => bitir(red, new Error("Mikro cevap vermedi.")), sure);
+    try { ref = await addDoc(collection(db, "malKabulSorgulari"), { tip, ...veri, isteyen: ben.ad || ben.subeAdi || uid, tarih: serverTimestamp(), sorgu: { durum: "bekliyor" } }); }
+    catch (e) { bitti = true; clearTimeout(zz); red(e); return; }
+    dur = onSnapshot(ref, (s) => { const q = s.data()?.sorgu || {}; if (q.durum === "tamam") bitir(coz, q.sonuc || {}, true); else if (q.durum === "hata") bitir(red, new Error(q.mesaj || "Hata"), true); });
+  });
+}
+
+function tekrarCiz() {
+  const el = $("tekrarBant");
+  if (!el || !aktifYer || aktifYer.durum !== "sayimda") return;
+  const t = aktifYer.tekrar || [];
+  if (!t.length) { el.innerHTML = ""; return; }
+  const ad = (kod) => tumSatirlar.find((s) => s.kod === kod)?.ad || katalog.find((u) => (u.stokKodu || u.kod) === kod)?.ad || kod;
+  const yapildi = (kod) => tumSatirlar.some((s) => s.kod === kod && Number(s.tur) === 2);
+  el.innerHTML = `<div class="tekrar-bant"><b>İkinci sayım istenen ürünler (${t.filter(yapildi).length}/${t.length}):</b> Bu ürünleri baştan, bütün bölgelerde yeniden sayın.
+    <div style="margin-top:6px;">${t.map((kod) => `<span class="badge ${yapildi(kod) ? "badge-green" : "badge-red"}" style="margin:2px;cursor:pointer;" data-tk="${kacisEt(kod)}">${yapildi(kod) ? "✓ " : ""}${kacisEt(ad(kod))}</span>`).join("")}</div></div>`;
+  el.querySelectorAll("[data-tk]").forEach((b) => b.onclick = () => { const kod = b.dataset.tk; urunSec({ kod, ad: ad(kod), birim: tumSatirlar.find((s) => s.kod === kod)?.birim || "" }); });
+}
+
+function urunSec(u, barkod = "") {
+  if (!u?.kod) { toast("Bu ürünün stok kodu yok.", "error"); return; }
+  if (!aktifYer || aktifYer.durum !== "sayimda") { toast("Sayım açık değil.", "error"); return; }
+  secUrun = { ...u, barkod };
+  urunKutuCiz();
+  setTimeout(() => { const i = $("miktarGir"); if (i) { i.focus(); i.select(); } }, 30);
+}
+function urunKutuCiz() {
+  const el = $("urunKutu");
+  if (!el) return;
+  if (!secUrun) { el.innerHTML = ""; return; }
+  const u = secUrun, tur2 = (aktifYer.tekrar || []).includes(u.kod);
+  const ilgili = tumSatirlar.filter((s) => s.kod === u.kod && (tur2 ? Number(s.tur) === 2 : Number(s.tur || 1) === 1));
+  const toplam = yuv(ilgili.reduce((t, s) => t + (Number(s.miktar) || 0), 0));
+  el.innerHTML = `<div class="urun-kutu">
+    <div class="ad">${kacisEt(u.ad)}</div><div class="u-mono u-text-soft" style="font-size:12px;">${kacisEt(u.kod)} · ${kacisEt(u.birim || "")}${tur2 ? ' · <b style="color:var(--color-red)">2. SAYIM</b>' : ""}</div>
+    <div class="u-flex" style="gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap;">
+      <input class="input miktar-giris" id="miktarGir" inputmode="decimal" placeholder="0" style="flex:1;min-width:140px;" />
+      <span style="font-weight:700;">${kacisEt(u.birim || "")}</span>
+      <button class="btn btn-primary" id="kaydetBtn" style="padding:12px 18px;">Kaydet</button>
+    </div>
+    <details style="margin-top:8px;"><summary style="cursor:pointer;font-size:12.5px;color:var(--color-ink-soft);">Koli / paket hesabı (adet × birim)</summary>
+      <div class="u-flex" style="gap:6px;margin-top:6px;align-items:center;flex-wrap:wrap;">
+        <input class="input" id="hAdet" inputmode="decimal" placeholder="Koli adedi" style="width:110px;" /> ×
+        <input class="input" id="hBirim" inputmode="decimal" placeholder="Koli başı (kg/adet)" style="width:150px;" />
+        <span id="hSonuc" class="u-text-soft"></span></div></details>
+    <div style="font-size:12.5px;margin-top:8px;" class="u-text-soft">${bolge ? `Bölge: <b>${kacisEt(bolge)}</b> · ` : '<b style="color:var(--color-red)">Bölge seçilmedi</b> · '}Bu üründe şimdiye kadar: <b>${n(toplam)} ${kacisEt(u.birim || "")}</b> (${ilgili.length} kayıt)</div>
+  </div>`;
+  const hesap = () => { const a = ondalikOku($("hAdet").value), b = ondalikOku($("hBirim").value); if (a && b) { $("miktarGir").value = String(yuv(a * b)).replace(".", ","); $("hSonuc").textContent = `= ${n(a * b)}`; } };
+  $("hAdet").oninput = hesap; $("hBirim").oninput = hesap;
+  const kaydet = async () => {
+    const m = ondalikOku($("miktarGir").value);
+    if (!(m >= 0) || $("miktarGir").value.trim() === "") { toast("Miktarı yazın (yoksa 0).", "error"); return; }
+    if (m > 100000 && !(await onayIste({ baslik: "Çok büyük miktar", metin: `${n(m)} ${u.birim || ""} doğru mu?`, onayMetni: "Doğru" }))) return;
+    $("kaydetBtn").disabled = true;
+    try {
+      await addDoc(collection(db, "genelSayimSatirlari"), {
+        gid: aktifYer.gid, yerKey: aktifYer.id, yerTip: aktifYer.tip, subeId: aktifYer.subeId || "",
+        kod: u.kod, ad: u.ad, birim: u.birim || "", miktar: yuv(m), tur: tur2 ? 2 : 1, bolge: bolge || "", barkod: u.barkod || "",
+        sayan: ben.ad || ben.subeAdi || "", sayanUid: uid, tarih: serverTimestamp()
+      });
+      toast(`✓ ${u.ad}: ${n(m)} ${u.birim || ""}`, "success", 1500);
+      secUrun = null; urunKutuCiz(); $("urunAra").focus();
+    } catch (e) { toast("Kaydedilemedi: " + (e.code || e.message), "error"); $("kaydetBtn").disabled = false; }
+  };
+  $("kaydetBtn").onclick = kaydet;
+  $("miktarGir").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); kaydet(); } };
+}
+
+function kayitlarimCiz() {
+  const el = $("kayitlarim");
+  if (!el) return;
+  const benim = tumSatirlar.filter((s) => s.sayanUid === uid).sort((a, b) => (b.tarih?.seconds || 9e12) - (a.tarih?.seconds || 9e12));
+  const urunSay = new Set(tumSatirlar.map((s) => s.kod)).size;
+  if (!benim.length) { el.innerHTML = `Henüz kaydınız yok. Bu yerde toplam ${tumSatirlar.length} kayıt, ${urunSay} ürün.`; return; }
+  el.innerHTML = `<div class="u-text-soft" style="font-size:12px;margin-bottom:4px;">Sizin ${benim.length} kaydınız · bu yerde toplam ${tumSatirlar.length} kayıt, ${urunSay} ürün</div>` +
+    benim.slice(0, 40).map((s) => `<div class="kayit"><div><b>${kacisEt(s.ad)}</b> ${Number(s.tur) === 2 ? '<span class="badge badge-blue">2.</span>' : ""}<br><small>${kacisEt(s.bolge || "bölgesiz")} · ${saatYaz(s.tarih)}</small></div>
+      <div class="u-flex" style="gap:6px;align-items:center;"><b>${n(s.miktar)} ${kacisEt(s.birim || "")}</b>
+      ${aktifYer?.durum === "sayimda" ? `<button class="btn btn-ghost btn-sm" data-duz="${s.id}">✎</button><button class="btn btn-ghost btn-sm" data-sil="${s.id}">✕</button>` : ""}</div></div>`).join("");
+  el.querySelectorAll("[data-sil]").forEach((b) => b.onclick = async () => {
+    const s = benim.find((x) => x.id === b.dataset.sil);
+    if (!(await onayIste({ baslik: "Kaydı sil", metin: `${s.ad} — ${n(s.miktar)} ${s.birim || ""} silinsin mi?`, onayMetni: "Sil", tehlikeli: true }))) return;
+    try { await deleteDoc(doc(db, "genelSayimSatirlari", s.id)); } catch (e) { toast(e.code || e.message, "error"); }
+  });
+  el.querySelectorAll("[data-duz]").forEach((b) => b.onclick = async () => {
+    const s = benim.find((x) => x.id === b.dataset.duz);
+    const v = await girdiIste({ baslik: s.ad, etiket: `Yeni miktar (${s.birim || ""})`, varsayilan: String(s.miktar).replace(".", ","), onayMetni: "Kaydet" });
+    if (v == null) return;
+    const m = ondalikOku(v);
+    if (!(m >= 0)) { toast("Geçersiz miktar.", "error"); return; }
+    try { await updateDoc(doc(db, "genelSayimSatirlari", s.id), { miktar: yuv(m), duzelten: ben.ad || ben.subeAdi || "", duzeltme: serverTimestamp() }); } catch (e) { toast(e.code || e.message, "error"); }
+  });
+}

@@ -31,6 +31,23 @@ async function sayimBaglantisiKur(uid) {
   } catch (e) { console.error("Sayım sayacı:", e); }
 }
 
+/* Genel sayım: şubenin açık genel sayımı varsa menüde kırmızı bağlantı */
+async function genelSayimBaglantisiKur(kullanici) {
+  try {
+    const { db, auth } = await import("./firebase.js");
+    const { collection, query, where, onSnapshot } = await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js");
+    const uid = auth.currentUser?.uid || kullanici.uid;
+    onSnapshot(query(collection(db, "genelSayimYerleri"), where("subeId", "==", uid), where("durum", "==", "sayimda")), (snap) => {
+      const nav = document.querySelector(".topbar__nav");
+      let a = document.getElementById("genelSayimLink");
+      if (!snap.size) { if (a) a.remove(); return; }
+      if (!a && nav) {
+        nav.insertAdjacentHTML("afterbegin", '<a class="topbar__link" id="genelSayimLink" href="genel-sayim.html" style="color:var(--color-red);font-weight:700;">📋 GENEL SAYIM</a>');
+      }
+    }, () => {});
+  } catch (e) { console.error("Genel sayım bağlantısı:", e); }
+}
+
 /* Transfer / iade / firmadan mal bağlantısı (sube-islem.html) — yolda gelen transfer varsa sayıyla */
 async function transferBaglantisiKur(kullanici) {
   const nav = document.querySelector(".topbar__nav");
@@ -193,7 +210,7 @@ sayfaKorumasi(["sube", "fabrika"], (kullanici) => {
   mevcutKullanici = kullanici;
   franchiseeKullanici = !!kullanici.franchisee;
   document.getElementById("kullaniciAdi").textContent = kullanici.ad || kullanici.uid;
-  if (kullanici.rol === "sube") { sayimBaglantisiKur(kullanici.uid); transferBaglantisiKur(kullanici); }
+  if (kullanici.rol === "sube") { sayimBaglantisiKur(kullanici.uid); transferBaglantisiKur(kullanici); genelSayimBaglantisiKur(kullanici); }
   document.getElementById("rolEtiketi").textContent = kullanici.rol;
 
   if (franchiseeKullanici) {

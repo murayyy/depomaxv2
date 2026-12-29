@@ -32,7 +32,7 @@ export function arayuzHazirla() {
    - Telefonda menü "☰" düğmesinin arkasına girer, Çıkış her zaman görünür */
 const MENU_GRUPLARI = [
   ["Operasyon", ["toplama", "kontrol", "eksikler", "canli", "paletci", "transferler", "kagit", "monitor", "fatura-talebi", "bekleyen"]],
-  ["Depo", ["mal-kabul", "raf", "ikmal", "sayim", "stok-karsilastir", "isi", "ikiz"]],
+  ["Depo", ["mal-kabul", "genel-sayim", "raf", "ikmal", "sayim", "stok-karsilastir", "isi", "ikiz"]],
   ["Üretim", ["uretim", "fabrika", "fabrika-uretim"]],
   ["Yönetim", ["admin", "performans", "subeler", "faturalar"]]
 ];

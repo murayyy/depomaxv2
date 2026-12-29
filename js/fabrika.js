@@ -34,6 +34,9 @@ sayfaKorumasi(["fabrika", "admin"], (kullanici) => {
   if (nav && !nav.querySelector('a[href="mal-kabul.html"]')) {
     nav.insertAdjacentHTML("beforeend", '<a class="topbar__link" href="mal-kabul.html">📥 Mal Kabul</a>');
   }
+  if (nav && !nav.querySelector('a[href="genel-sayim.html"]')) {
+    nav.insertAdjacentHTML("beforeend", '<a class="topbar__link" href="genel-sayim.html">📋 Genel Sayım</a>');
+  }
 });
 
 document.getElementById("cikisBtn").addEventListener("click", async () => {

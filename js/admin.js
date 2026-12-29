@@ -42,6 +42,11 @@ arayuzHazirla();
     m.className = "topbar__link"; m.href = "mal-kabul.html"; m.textContent = "📥 Mal Kabul";
     nav.appendChild(m);
   }
+  if (nav && !nav.querySelector('a[href="genel-sayim.html"]')) {
+    const g = document.createElement("a");
+    g.className = "topbar__link"; g.href = "genel-sayim.html"; g.textContent = "📋 Genel Sayım";
+    nav.appendChild(g);
+  }
   if (nav && !nav.querySelector('a[href="faturalar.html"]')) {
     const f = document.createElement("a");
     f.className = "topbar__link"; f.href = "faturalar.html"; f.textContent = "🧾 Fatura Talepleri";
