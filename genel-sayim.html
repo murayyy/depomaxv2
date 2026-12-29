@@ -49,6 +49,10 @@
   .ozet .sayi { font-size: 20px; font-weight: 700; } .ozet .etiket { font-size: 11px; color: var(--color-ink-soft); text-transform: uppercase; }
   .tekrar-bant { background: var(--color-red-bg); border: 1px solid var(--color-red); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; font-size: 13px; }
   #tarayici { max-width: 360px; margin-top: 8px; }
+  /* Ürün / miktar paneli: ekranın altında sabit, liste ne kadar uzun olursa olsun parmağın altında */
+  .urun-panel { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; max-width: 760px; margin: 0 auto; padding: 0 6px; }
+  .urun-panel .urun-kutu { margin: 0; background: var(--color-surface); border-radius: 14px 14px 0 0; box-shadow: 0 -8px 28px rgba(0,0,0,.28); max-height: 78vh; overflow: auto; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  body.panel-acik .page { padding-bottom: 300px; }
 </style>
 </head>
 <body>
@@ -79,7 +83,8 @@
     <div id="icerik"><div class="u-text-soft">Yükleniyor…</div></div>
   </main>
 </div>
+<div id="urunKutu" class="urun-panel"></div>
 <div id="modalRoot"></div>
-<script type="module" src="js/genel-sayim.js?v=20261229b"></script>
+<script type="module" src="js/genel-sayim.js?v=20261229d"></script>
 </body>
 </html>
