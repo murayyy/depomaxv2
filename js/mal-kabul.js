@@ -14,7 +14,17 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { etiketCiz, cihazdanYazdir, argoxaGonder, icBarkod, BOYUTLAR } from "./etiket.js?v=20261227";
 import { raflariDinle, rafKalemiEkle, rafKalemiGuncelle, rafHareketiKaydet, katalogDinle } from "./veri.js?v=20261219";
-import { arayuzHazirla, toast, onayIste, girdiIste, kacisEt, sayiBicimle, ondalikOku, BarkodTarayici } from "./utils.js";
+import { arayuzHazirla, toast, onayIste, girdiIste, kacisEt, sayiBicimle, BarkodTarayici } from "./utils.js";
+
+/* Türkçe sayı: "1.250,5" -> 1250.5 · "12,5" -> 12.5 · "12.5" -> 12.5 · "1.250" -> 1250 (nokta + tam 3 hane = binlik) */
+function ondalikOku(v) {
+  let t = String(v ?? "").trim().replace(/\s/g, "");
+  if (!t) return 0;
+  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+  else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, "");
+  const x = parseFloat(t);
+  return isNaN(x) ? 0 : x;
+}
 
 arayuzHazirla();
 const $ = (id) => document.getElementById(id);
