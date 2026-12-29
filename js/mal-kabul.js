@@ -14,7 +14,8 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { etiketCiz, cihazdanYazdir, argoxaGonder, icBarkod, BOYUTLAR } from "./etiket.js?v=20261227";
 import { raflariDinle, rafKalemiEkle, rafKalemiGuncelle, rafHareketiKaydet, katalogDinle } from "./veri.js?v=20261219";
-import { arayuzHazirla, toast, onayIste, girdiIste, kacisEt, sayiBicimle, BarkodTarayici } from "./utils.js";
+import { arayuzHazirla, toast, onayIste, girdiIste, kacisEt, sayiBicimle } from "./utils.js";
+import { Kamera, kameraHataMetni } from "./kamera.js?v=20261230";
 
 /* Türkçe sayı: "1.250,5" -> 1250.5 · "12,5" -> 12.5 · "12.5" -> 12.5 · "1.250" -> 1250 (nokta + tam 3 hane = binlik) */
 function ondalikOku(v) {
@@ -669,9 +670,8 @@ function urunEkle(u, odak = true, barkod = "") {
 let tarayici = null;
 $("barkodBtn").onclick = async () => {
   if (tarayici) { tarayiciKapat(); return; }
-  if (!window.Html5Qrcode) { toast("Barkod okuyucu yüklenemedi.", "error"); return; }
   $("tarayici").classList.remove("u-hidden");
-  tarayici = new BarkodTarayici("tarayici");
+  tarayici = new Kamera("tarayici");
   let son = "", sonT = 0;
   try {
     await tarayici.baslat((kod) => {
@@ -679,7 +679,7 @@ $("barkodBtn").onclick = async () => {
       barkodIsle(kod);
     });
     $("barkodBtn").textContent = "✕ Kamerayı kapat";
-  } catch (e) { tarayiciKapat(); toast("Kamera açılamadı: " + (e.message || e), "error"); }
+  } catch (e) { tarayiciKapat(); toast(kameraHataMetni(e), "error", 9000); }
 };
 /* Barkod: katalog -> öğrenilen/iç barkodlar -> bilinmiyorsa "bu hangi ürün?" (bir kez sorar, öğrenir) */
 function barkodBul(kod) {
@@ -1175,9 +1175,9 @@ function yerlestirCiz(vurgu = "") {
   $("paletKamera").onclick = async () => {
     if (yerlestirTarayici) { yerlestirTarayici.durdur(); yerlestirTarayici = null; $("yerlestirTarayiciAlan").classList.add("u-hidden"); return; }
     $("yerlestirTarayiciAlan").classList.remove("u-hidden");
-    yerlestirTarayici = new BarkodTarayici("yerlestirTarayiciAlan");
+    yerlestirTarayici = new Kamera("yerlestirTarayiciAlan");
     try { await yerlestirTarayici.baslat((kod) => { yerlestirTarayici.durdur(); yerlestirTarayici = null; bul(kod); }); }
-    catch (e) { yerlestirTarayici = null; $("yerlestirTarayiciAlan").classList.add("u-hidden"); toast("Kamera açılamadı.", "error"); }
+    catch (e) { yerlestirTarayici = null; $("yerlestirTarayiciAlan").classList.add("u-hidden"); toast(kameraHataMetni(e), "error", 9000); }
   };
 }
 

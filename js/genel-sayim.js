@@ -11,7 +11,8 @@ import {
   collection, doc, addDoc, updateDoc, deleteDoc, getDoc, getDocs, setDoc, onSnapshot, query, where, serverTimestamp, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { raflariDinle, katalogDinle, tumGozleriGetir, gozKaydet, gozSil, gozId as gozIdHesap, rafKalemiEkle, rafKalemiGuncelle, rafKalemiSil, rafHareketiKaydet } from "./veri.js?v=20261219";
-import { arayuzHazirla, toast, onayIste, girdiIste, kacisEt, sayiBicimle, BarkodTarayici } from "./utils.js";
+import { arayuzHazirla, toast, onayIste, girdiIste, kacisEt, sayiBicimle } from "./utils.js";
+import { Kamera, kameraHataMetni } from "./kamera.js?v=20261230";
 
 /* Türkçe sayı: "1.250,5" -> 1250.5 · "12,5" -> 12.5 · "12.5" -> 12.5 · "1.250" -> 1250 (nokta + tam 3 hane = binlik) */
 function ondalikOku(v) {
@@ -697,16 +698,17 @@ function sayimEkrani(y, sayanModu = false) {
   $("kameraBtn").onclick = async () => {
     if (tarayici) { tarayiciKapat(); return; }
     $("tarayici").classList.remove("u-hidden");
-    tarayici = new BarkodTarayici("tarayici");
+    tarayici = new Kamera("tarayici");
     let son = "", sonT = 0;
     try {
       await tarayici.baslat((kod) => {
+        if (secUrun || $("modalRoot")?.innerHTML) return;   // miktar yazılırken / soru açıkken okutma bekler
         if (kod === son && Date.now() - sonT < 2500) return; son = kod; sonT = Date.now();
         const u = barkodBul(kod);
         if (u) urunSec(u, kod); else barkodOgren(kod);
       });
       $("kameraBtn").textContent = "✕ Kamerayı kapat";
-    } catch (e) { tarayiciKapat(); toast("Kamera açılamadı.", "error"); }
+    } catch (e) { tarayiciKapat(); toast(kameraHataMetni(e), "error", 9000); }
   };
   bolgeCiz();
 }
