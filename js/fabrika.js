@@ -31,6 +31,9 @@ sayfaKorumasi(["fabrika", "admin"], (kullanici) => {
   if (nav && !nav.querySelector('a[href="fabrika-uretim.html"]')) {
     nav.insertAdjacentHTML("beforeend", '<a class="topbar__link" href="fabrika-uretim.html">🏭 Üretim Föyü</a>');
   }
+  if (nav && !nav.querySelector('a[href="mal-kabul.html"]')) {
+    nav.insertAdjacentHTML("beforeend", '<a class="topbar__link" href="mal-kabul.html">📥 Mal Kabul</a>');
+  }
 });
 
 document.getElementById("cikisBtn").addEventListener("click", async () => {

@@ -37,6 +37,11 @@ arayuzHazirla();
     u.className = "topbar__link"; u.href = "fabrika-uretim.html"; u.textContent = "🏭 Fabrika Üretim";
     nav.appendChild(u);
   }
+  if (nav && !nav.querySelector('a[href="mal-kabul.html"]')) {
+    const m = document.createElement("a");
+    m.className = "topbar__link"; m.href = "mal-kabul.html"; m.textContent = "📥 Mal Kabul";
+    nav.appendChild(m);
+  }
   if (nav && !nav.querySelector('a[href="faturalar.html"]')) {
     const f = document.createElement("a");
     f.className = "topbar__link"; f.href = "faturalar.html"; f.textContent = "🧾 Fatura Talepleri";
