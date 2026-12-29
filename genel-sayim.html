@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<link rel="manifest" href="/manifest.json" />
+<meta name="theme-color" content="#121212" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="Depomax" />
+<link rel="apple-touch-icon" href="/icon-192.png" />
+<link rel="icon" type="image/svg+xml" href="favicon.svg" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Genel Sayım — Depomax</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.10/minified/html5-qrcode.min.js"></script>
+<style>
+  .blok { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 12px; }
+  .blok h4 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--color-amber-dark); }
+  .gs { background: var(--color-surface); border: 1px solid var(--color-border); border-left: 4px solid var(--color-border-strong); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 8px; }
+  .gs.sayimda { border-left-color: var(--color-amber); } .gs.bitti { border-left-color: var(--color-blue); } .gs.onaylandi { border-left-color: var(--color-green); }
+  .gs-ust { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: flex-start; }
+  .gs-ad { font-weight: 700; font-size: 15px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .gs-alt { font-size: 12.5px; color: var(--color-ink-soft); margin-top: 3px; }
+  .gs-btn { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .yer-izgara { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+  .say-ust { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .urun-kutu { border: 2px solid var(--color-gold); border-radius: 10px; padding: 12px; margin-top: 10px; background: rgba(196,154,44,.06); }
+  .urun-kutu .ad { font-size: 17px; font-weight: 800; }
+  .miktar-giris { font-size: 26px !important; font-weight: 800; text-align: right; padding: 10px 12px !important; }
+  .ara-sonuc { border: 1px solid var(--color-border); border-radius: 8px; max-height: 280px; overflow: auto; margin-top: 4px; background: var(--color-surface); }
+  .ara-sonuc div { padding: 8px 10px; cursor: pointer; font-size: 13.5px; border-bottom: 1px solid var(--color-border); }
+  .ara-sonuc div:hover { background: rgba(196,154,44,.1); }
+  .kayit { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--color-border); font-size: 13.5px; }
+  .kayit:last-child { border-bottom: none; }
+  .kayit small { color: var(--color-ink-soft); }
+  .raf-izgara { display: grid; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 6px; }
+  .raf-k { border: 1px solid var(--color-border); border-radius: 8px; padding: 6px; text-align: center; font-size: 12px; cursor: pointer; background: var(--color-surface); }
+  .raf-k b { display: block; font-size: 13px; }
+  .raf-k.var { background: var(--color-amber-bg); border-color: var(--color-amber); }
+  .raf-k.bitti { background: var(--color-green-bg); border-color: var(--color-green); }
+  .raf-k.secili { box-shadow: 0 0 0 2px var(--color-gold); }
+  .sayi-h { text-align: right; font-variant-numeric: tabular-nums; }
+  .eksi { color: var(--color-red); font-weight: 600; } .arti { color: var(--color-blue); font-weight: 600; }
+  .kucuk-tablo td, .kucuk-tablo th { padding: 6px 8px !important; font-size: 12.5px !important; }
+  .ozet { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .ozet .kutu { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius); padding: 10px 14px; min-width: 110px; }
+  .ozet .sayi { font-size: 20px; font-weight: 700; } .ozet .etiket { font-size: 11px; color: var(--color-ink-soft); text-transform: uppercase; }
+  .tekrar-bant { background: var(--color-red-bg); border: 1px solid var(--color-red); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; font-size: 13px; }
+  #tarayici { max-width: 360px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="topbar__brand"><span class="topbar__mark">D</span> Depomax</div>
+    <nav class="topbar__nav" id="topNav">
+      <a class="topbar__link" href="index.html">⬅ Ana Sayfa</a>
+      <a class="topbar__link is-active" href="genel-sayim.html">Genel Sayım</a>
+    </nav>
+    <div class="topbar__user">
+      <span class="role-chip" id="rolEtiketi">…</span>
+      <span id="kullaniciAdi">…</span>
+      <button class="btn btn-ghost btn-sm" id="cikisBtn">Çıkış</button>
+    </div>
+  </header>
+  <main class="page">
+    <div class="page__header">
+      <div>
+        <div class="page__title" id="baslik">Genel Sayım</div>
+        <div class="page__subtitle" id="altBaslik">Merkez, fabrika ve şubelerin yıl sonu / genel sayımı.</div>
+      </div>
+      <div class="u-flex" style="gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-ghost u-hidden" id="geriBtn">⬅ Geri</button>
+        <button class="btn btn-primary u-hidden" id="yeniBtn">+ Yeni genel sayım</button>
+      </div>
+    </div>
+    <div id="icerik"><div class="u-text-soft">Yükleniyor…</div></div>
+  </main>
+</div>
+<div id="modalRoot"></div>
+<script type="module" src="js/genel-sayim.js?v=20261227"></script>
+</body>
+</html>
