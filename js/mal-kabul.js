@@ -43,7 +43,9 @@ const yuv = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
 const sayiMi = (v) => v !== null && v !== undefined && v !== "" && !isNaN(Number(v));
 const yeniId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const trBuyuk = (s) => String(s || "").replace(/i/g, "İ").replace(/ı/g, "I").toUpperCase();
-const norm = (s) => String(s || "").toLocaleLowerCase("tr").replace(/\s+/g, " ").trim();
+// Arama için harf katlama: i/ı/İ/I, ş/s, ğ/g, ü/u, ö/o, ç/c aynı sayılır (ekranda yazıldığı gibi görünür)
+const norm = (s) => String(s || "").toLocaleLowerCase("tr").replace(/ı/g, "i").replace(/ş/g, "s").replace(/ğ/g, "g")
+  .replace(/ü/g, "u").replace(/ö/g, "o").replace(/ç/g, "c").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
 const n = (v) => sayiBicimle(yuv(v));
 const rozet = (d) => { const x = DURUM[d] || [d, "badge-gray"]; return `<span class="badge ${x[1]}">${x[0]}</span>`; };
 const zeminMi = (raf) => /ORTA/.test(trBuyuk(raf?.ad));

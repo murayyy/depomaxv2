@@ -25,6 +25,20 @@ function ondalikOku(v) {
 
 arayuzHazirla();
 const $ = (id) => document.getElementById(id);
+/* Ürün / miktar paneli ekranın altında sabit: sayfa (html) eski kalsa bile kendisi kurulur */
+(function panelKur() {
+  if (!document.getElementById("gsPanelStil")) {
+    const st = document.createElement("style"); st.id = "gsPanelStil";
+    st.textContent = `#urunKutu.urun-panel{position:fixed!important;left:0;right:0;bottom:0;z-index:60;max-width:760px;margin:0 auto;padding:0 6px}
+      #urunKutu.urun-panel .urun-kutu{margin:0;background:var(--color-surface,#fff);border:2px solid var(--color-gold,#c49a2c);border-radius:14px 14px 0 0;box-shadow:0 -8px 28px rgba(0,0,0,.28);max-height:78vh;overflow:auto;padding:12px 12px calc(12px + env(safe-area-inset-bottom))}
+      body.panel-acik .page{padding-bottom:320px}`;
+    document.head.appendChild(st);
+  }
+  let el = document.getElementById("urunKutu");
+  if (el && el.parentElement !== document.body) el.remove(), el = null;   // eski sürümde sayfanın içindeydi
+  if (!el) { el = document.createElement("div"); el.id = "urunKutu"; document.body.appendChild(el); }
+  el.className = "urun-panel";
+})();
 const DURUM = { sayimda: ["Sayılıyor", "badge-amber"], bitti: ["Sayım bitti", "badge-blue"], onaylandi: ["Onaylandı", "badge-green"] };
 const bugun = () => new Date().toLocaleDateString("sv-SE");
 const gunYaz = (g) => { if (!g) return ""; const [y, a, d] = String(g).slice(0, 10).split("-"); return `${d}.${a}.${y}`; };
@@ -32,7 +46,9 @@ const saatYaz = (v) => { const d = v?.toDate ? v.toDate() : null; return d ? d.t
 const yuv = (x) => Math.round((Number(x) || 0) * 1000) / 1000;
 const n = (x) => sayiBicimle(yuv(x));
 const tl = (x) => sayiBicimle(Math.round((Number(x) || 0) * 100) / 100);
-const norm = (s) => String(s || "").toLocaleLowerCase("tr").replace(/\s+/g, " ").trim();
+// Arama için harf katlama: i/ı/İ/I, ş/s, ğ/g, ü/u, ö/o, ç/c aynı sayılır (ekranda yazıldığı gibi görünür)
+const norm = (s) => String(s || "").toLocaleLowerCase("tr").replace(/ı/g, "i").replace(/ş/g, "s").replace(/ğ/g, "g")
+  .replace(/ü/g, "u").replace(/ö/g, "o").replace(/ç/g, "c").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
 const rozet = (d) => { const x = DURUM[d] || [d, "badge-gray"]; return `<span class="badge ${x[1]}">${x[0]}</span>`; };
 
 let ben = null, rol = "", uid = "", admin = false;
