@@ -10,7 +10,7 @@ import { auth, signOut, sayfaKorumasi, db } from "./firebase.js";
 import {
   collection, doc, addDoc, updateDoc, deleteDoc, getDoc, getDocs, setDoc, onSnapshot, query, where, serverTimestamp, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { raflariDinle, katalogDinle, tumGozleriGetir, gozKaydet, gozId as gozIdHesap } from "./veri.js?v=20261219";
+import { raflariDinle, katalogDinle, tumGozleriGetir, gozKaydet, gozSil, gozId as gozIdHesap, rafKalemiEkle, rafKalemiGuncelle, rafKalemiSil, rafHareketiKaydet } from "./veri.js?v=20261219";
 import { arayuzHazirla, toast, onayIste, girdiIste, kacisEt, sayiBicimle, ondalikOku, BarkodTarayici } from "./utils.js";
 
 arayuzHazirla();
@@ -29,8 +29,15 @@ let ben = null, rol = "", uid = "", admin = false;
 let katalog = [], raflar = [], barkodMap = new Map(), gozler = [];
 const GOZ_ON = "GÖZ: ";
 const gozReyon = (g) => String(g.reyon || "").trim() || "Reyonsuz";
+const zeminMi = (raf) => /ORTA/.test(String(raf?.ad || "").replace(/i/g, "İ").toUpperCase());
+let katV = "", bolmeV = "";
+let degisenGoz = null;   // "bu gözde başka ürün var" denen göz: sıradaki okutulan ürün onun yerine sayılır
+const secRaf = () => raflar.find((r) => r.ad === bolge) || null;   // seçili bölge bir rafsa
 let dinleyiciler = [];
-const temizle = () => { dinleyiciler.forEach((f) => { try { f(); } catch (e) { /* yok */ } }); dinleyiciler = []; };
+const temizle = () => {
+  dinleyiciler.forEach((f) => { try { f(); } catch (e) { /* yok */ } }); dinleyiciler = [];
+  secUrun = null; degisenGoz = null; if ($("urunKutu")) $("urunKutu").innerHTML = ""; document.body.classList.remove("panel-acik");
+};
 
 let basladi = false;
 sayfaKorumasi(["admin", "depocu", "fabrika", "sube"], (k) => {
@@ -265,13 +272,94 @@ function gozSayimlari(y, satirlar) {
 function tanimsizGozler(y, satirlar) {
   const t1 = new Map(), t2 = new Map(), bilgi = new Map(), tekrar = new Set(y.tekrar || []);
   for (const s of satirlar) {
-    if (s.gozId || !(s.bolge || "").startsWith(GOZ_ON)) continue;
+    if (s.gozId || s.yerine || !(s.bolge || "").startsWith(GOZ_ON)) continue;
     const reyon = s.gozReyon || s.bolge.slice(GOZ_ON.length), a = `${s.kod}|${reyon}`;
     if (gozler.some((g) => (g.kod === s.kod && gozReyon(g) === reyon) || g.id === gozIdHesap(s.kod, reyon))) continue;   // gözü var (sonradan tanımlanmış)
     (Number(s.tur) === 2 ? t2 : t1).set(a, ((Number(s.tur) === 2 ? t2 : t1).get(a) || 0) + (Number(s.miktar) || 0));
     bilgi.set(a, { kod: s.kod, ad: s.ad, birim: s.birim || "", reyon });
   }
   return [...bilgi].map(([a, b]) => ({ ...b, miktar: yuv(t2.has(a) && (tekrar.has(b.kod) || !t1.has(a)) ? t2.get(a) : t1.get(a)) }));
+}
+/* Raf sayımları: {rafId: Map("kod|kat|bolme" -> {kod, ad, birim, kat, bolme, miktar})} (2. sayım kuralı ürün bazında) */
+function rafSayimlari(y, satirlar) {
+  const tekrar = new Set(y.tekrar || []);
+  const ikinciVar = new Set(satirlar.filter((s) => s.rafId && Number(s.tur) === 2).map((s) => s.rafId + "|" + s.kod));
+  const birinciVar = new Set(satirlar.filter((s) => s.rafId && Number(s.tur || 1) === 1).map((s) => s.rafId + "|" + s.kod));
+  const sonuc = new Map();
+  for (const s of satirlar) {
+    if (!s.rafId) continue;
+    const a = s.rafId + "|" + s.kod;
+    const ikinciGecerli = ikinciVar.has(a) && (tekrar.has(s.kod) || !birinciVar.has(a));
+    if ((Number(s.tur) === 2) !== ikinciGecerli) continue;
+    if (!sonuc.has(s.rafId)) sonuc.set(s.rafId, new Map());
+    const m = sonuc.get(s.rafId), k = `${s.kod}|${s.kat || 0}|${s.bolme || 0}`;
+    const x = m.get(k) || { kod: s.kod, ad: s.ad, birim: s.birim || "", kat: Number(s.kat) || 0, bolme: Number(s.bolme) || 0, miktar: 0 };
+    x.miktar = yuv(x.miktar + (Number(s.miktar) || 0)); m.set(k, x);
+  }
+  return sonuc;
+}
+/* Raf kayıtlarını sayıma göre düzelt. Bitti işaretli raflarda sayılmayan ürün kayıttan çıkar. İade bekleyenlere dokunulmaz. */
+async function raflariGuncelle(y, satirlar) {
+  const sayim = rafSayimlari(y, satirlar), biten = new Set(y.bitenBolgeler || []);
+  const yapan = ben.ad || "admin";
+  let guncel = 0, yeni = 0, silinen = 0;
+  for (const [rafId, gruplar] of sayim) {
+    const raf = raflar.find((r) => r.id === rafId); if (!raf) continue;
+    const mevcut = (await getDocs(collection(db, "raflar", rafId, "kalemler"))).docs.map((d) => ({ id: d.id, ...d.data() })).filter((k) => !k.iade);
+    const kullanilan = new Set();
+    const hareket = (tip, k, miktar, not) => rafHareketiKaydet({ rafId, rafAd: raf.ad, tip, stokKodu: k.kod || k.stokKodu, ad: k.ad, miktar, palet: 0, birim: k.birim || "KG", yapan, not: "Genel sayım" + (not ? " · " + not : "") });
+    const gl = [...gruplar.values()];
+    // 1) aynı ürün, aynı kat/bölme
+    for (const g of gl) {
+      const k = mevcut.find((x) => !kullanilan.has(x.id) && x.stokKodu === g.kod && Number(x.kat || 0) === g.kat && Number(x.bolme || 0) === g.bolme);
+      if (k) { g.kalem = k; kullanilan.add(k.id); }
+    }
+    // 2) aynı ürün başka gözde kayıtlıysa oraya taşı (giriş tarihi, SKT korunur)
+    for (const g of gl.filter((x) => !x.kalem)) {
+      const k = mevcut.find((x) => !kullanilan.has(x.id) && x.stokKodu === g.kod);
+      if (k) { g.kalem = k; g.tasindi = true; kullanilan.add(k.id); }
+    }
+    for (const g of gl) {
+      if (g.kalem) {
+        const k = g.kalem;
+        if (yuv(k.miktar) !== g.miktar || g.tasindi) {
+          await rafKalemiGuncelle(rafId, k.id, { miktar: g.miktar, kat: g.kat, bolme: g.bolme, sayimTarihi: y.tarih });
+          await hareket("sayim", g, yuv(g.miktar - (Number(k.miktar) || 0)), `${n(k.miktar)} → ${n(g.miktar)}${g.tasindi ? ` (K${k.kat} B${k.bolme} → K${g.kat} B${g.bolme})` : ""}`);
+          guncel++;
+        }
+      } else if (g.miktar > 0) {
+        const r = await rafKalemiEkle(rafId, { stokKodu: g.kod, ad: g.ad, miktar: g.miktar, palet: 0, birim: g.birim || "KG", kat: g.kat || 1, bolme: g.bolme || 1, girisTarihi: y.tarih, not: "Genel sayımda bulundu" });
+        if (!g.kat || !g.bolme) await rafKalemiGuncelle(rafId, r.id, { kat: g.kat, bolme: g.bolme });
+        await hareket("sayim", g, g.miktar, "rafta kayıtlı değildi, eklendi");
+        yeni++;
+      }
+    }
+    // 3) bitti işaretli rafta sayılmayan (ya da 0 sayılan) kayıtlar
+    if (biten.has(raf.ad)) {
+      for (const k of mevcut.filter((x) => !kullanilan.has(x.id))) {
+        await rafKalemiSil(rafId, k.id);
+        await hareket("sayim", { kod: k.stokKodu, ad: k.ad, birim: k.birim }, -(Number(k.miktar) || 0), "sayımda bulunmadı, raftan çıkarıldı");
+        silinen++;
+      }
+    }
+    for (const g of gl.filter((x) => x.kalem && x.miktar <= 0)) {   // 0 sayılan
+      await rafKalemiSil(rafId, g.kalem.id); silinen++;
+    }
+  }
+  return { guncel, yeni, silinen };
+}
+/* "Gözde başka ürün var" kayıtları: [{eskiId, eskiAd, kod, ad, birim, reyon, miktar}] */
+function gozDevirleri(y, satirlar) {
+  const m = new Map();
+  for (const s of satirlar) {
+    if (!s.yerine) continue;
+    const a = s.yerine + "|" + s.kod;
+    const x = m.get(a) || { eskiId: s.yerine, kod: s.kod, ad: s.ad, birim: s.birim || "", reyon: s.gozReyon || "", miktar: 0, t2: 0, t2var: false };
+    if (Number(s.tur) === 2) { x.t2 += Number(s.miktar) || 0; x.t2var = true; } else x.miktar += Number(s.miktar) || 0;
+    m.set(a, x);
+  }
+  const tekrar = new Set(y.tekrar || []);
+  return [...m.values()].map((x) => ({ ...x, miktar: yuv(x.t2var && (tekrar.has(x.kod) || !x.miktar) ? x.t2 : x.miktar), eskiAd: gozler.find((g) => g.id === x.eskiId)?.ad || x.eskiId }));
 }
 async function onayModal(y, satirlar = []) {
   let f;
@@ -285,6 +373,12 @@ async function onayModal(y, satirlar = []) {
       Sayılmayan ama Mikro'da stoğu olan <b>${f.sayilmayan.length} ürünü</b> 0 olarak yaz (${tl(f.sayilmayanTutar)} ₺). İşaretlemezseniz onların stoğu Mikro'da olduğu gibi kalır.</label>` : ""}
     ${y.tip === "merkez" && gozSayimlari(y, satirlar).size ? `<label style="display:block;font-size:13.5px;margin-top:8px;"><input type="checkbox" id="oGoz" checked />
       Toplama gözlerindeki miktarları sayılana göre güncelle (${gozSayimlari(y, satirlar).size} göz). Sayılmayan gözler olduğu gibi kalır.</label>` : ""}
+    ${y.tip === "merkez" && rafSayimlari(y, satirlar).size ? `<label style="display:block;font-size:13.5px;margin-top:8px;"><input type="checkbox" id="oRaf" checked />
+      Raf kayıtlarını sayıma göre güncelle (${rafSayimlari(y, satirlar).size} raf): miktarlar düzelir, rafta kayıtlı olmayan ürün sayıldığı kat / bölmeye eklenir,
+      başka gözde kayıtlıysa oraya taşınır. <b>"Bitti" işaretli raflarda</b> sayılmayan ürünler raf kaydından çıkarılır. İade bekleyenlere dokunulmaz.</label>` : ""}
+    ${y.tip === "merkez" && gozDevirleri(y, satirlar).length ? `<label style="display:block;font-size:13.5px;margin-top:8px;"><input type="checkbox" id="oDevir" checked />
+      Gözünde başka ürün bulunan <b>${gozDevirleri(y, satirlar).length} gözü</b> bulunan ürüne devret (aynı reyon, aynı uyarı seviyesi; eski ürün başka gözde sayılmadıysa göz tanımı kaldırılır):
+      <span class="u-text-soft">${gozDevirleri(y, satirlar).slice(0, 5).map((d) => kacisEt(`${d.eskiAd} → ${d.ad}`)).join(", ")}${gozDevirleri(y, satirlar).length > 5 ? "…" : ""}</span></label>` : ""}
     ${y.tip === "merkez" && tanimsizGozler(y, satirlar).length ? `<label style="display:block;font-size:13.5px;margin-top:8px;"><input type="checkbox" id="oYeniGoz" checked />
       Gözü tanımlı olmadan toplama alanında sayılan <b>${tanimsizGozler(y, satirlar).length} ürünü</b> göz olarak tanımla (sayılan miktarla, uyarı seviyesi sonra ikmal ekranından girilir):
       <span class="u-text-soft">${tanimsizGozler(y, satirlar).slice(0, 6).map((g) => kacisEt(`${g.ad} (${g.reyon})`)).join(", ")}${tanimsizGozler(y, satirlar).length > 6 ? "…" : ""}</span></label>` : ""}
@@ -310,6 +404,24 @@ async function onayModal(y, satirlar = []) {
           catch (e) { console.warn("göz güncellenemedi", id, e); }
         }
         gozMesaj = ` ${tamam} toplama gözü güncellendi.`;
+      }
+      if ($("oRaf")?.checked) {
+        try { const r = await raflariGuncelle(y, satirlar); gozMesaj += ` Raflar: ${r.guncel} düzeltildi, ${r.yeni} eklendi, ${r.silinen} çıkarıldı.`; }
+        catch (e) { gozMesaj += ` Raflar güncellenemedi: ${e.code || e.message}`; }
+      }
+      if ($("oDevir")?.checked) {
+        let dv = 0;
+        const hepsi = await tumGozleriGetir().catch(() => gozler);
+        const sayilan = gozSayimlari(y, satirlar);
+        for (const d of gozDevirleri(y, satirlar)) {
+          const eski = hepsi.find((g) => g.id === d.eskiId);
+          try {
+            await gozKaydet(d.kod, { ad: d.ad, reyon: eski?.reyon || d.reyon, birim: d.birim, miktar: d.miktar, uyariSeviyesi: eski?.uyariSeviyesi || 0, not: `Genel sayım: ${eski?.ad || ""} gözüne geçti` }, ben.ad || "admin", "tanim");
+            if (eski && eski.kod !== d.kod && !(sayilan.get(eski.id) > 0)) await gozSil(eski.id, ben.ad || "admin");
+            dv++;
+          } catch (e) { console.warn("göz devredilemedi", d, e); }
+        }
+        gozMesaj += ` ${dv} göz devredildi.`;
       }
       if ($("oYeniGoz")?.checked) {
         let yeni = 0;
@@ -386,7 +498,11 @@ function sayimEkrani(y, sayanModu = false) {
     <div class="blok">
       <h4>Bölge</h4>
       ${merkez ? `<div class="u-flex" style="gap:6px;margin-bottom:8px;"><button class="btn btn-ghost btn-sm" id="bsRaf" type="button">Raflar</button><button class="btn btn-ghost btn-sm" id="bsGoz" type="button">Toplama alanı (gözler)</button></div>
-        <div class="raf-izgara" id="rafIzgara"></div><div id="gozAlan" class="u-hidden"></div><div class="u-flex" style="gap:8px;margin-top:8px;flex-wrap:wrap;"><input class="input" id="bolgeGir" placeholder="Raf dışı alan (örn. Soğuk oda, Rampa)…" style="max-width:280px;" /><button class="btn btn-ghost btn-sm" id="bolgeBitti">✓ Bu bölge bitti</button></div>`
+        <div class="raf-izgara" id="rafIzgara"></div>
+        <div id="katBolme" class="u-hidden u-flex" style="gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap;">
+          <b id="kbRaf"></b> Kat <input class="input" id="katGir" inputmode="numeric" style="width:70px;" /> Bölme <input class="input" id="bolmeGir" inputmode="numeric" style="width:70px;" />
+          <span class="u-text-soft" style="font-size:12px;" id="kbIpucu"></span></div>
+        <div id="gozAlan" class="u-hidden"></div><div class="u-flex" style="gap:8px;margin-top:8px;flex-wrap:wrap;"><input class="input" id="bolgeGir" placeholder="Raf dışı alan (örn. Soğuk oda, Rampa)…" style="max-width:280px;" /><button class="btn btn-ghost btn-sm" id="bolgeBitti">✓ Bu bölge bitti</button></div>`
         : `<div class="u-flex" style="gap:8px;flex-wrap:wrap;"><input class="input" id="bolgeGir" list="bolgeListe" placeholder="Bölge (örn. Ön raf, Depo, Soğuk oda)…" style="max-width:300px;" /><datalist id="bolgeListe"></datalist><button class="btn btn-ghost btn-sm" id="bolgeBitti">✓ Bu bölge bitti</button></div>`}
       <div class="u-text-soft" style="font-size:12.5px;margin-top:6px;" id="bolgeBilgi"></div>
     </div>
@@ -395,7 +511,6 @@ function sayimEkrani(y, sayanModu = false) {
       <div class="say-ust"><div style="flex:1;min-width:220px;position:relative;"><input class="input" id="urunAra" placeholder="Barkod okutun ya da ürün adı / kodu yazın…" autocomplete="off" />
         <div class="ara-sonuc u-hidden" id="urunSonuc"></div></div><button class="btn btn-ghost" id="kameraBtn" type="button">📷 Okut</button></div>
       <div id="tarayici" class="u-hidden"></div>
-      <div id="urunKutu"></div>
     </div>
     <div class="blok"><h4>Son kayıtlarım</h4><div id="kayitlarim" class="u-text-soft" style="font-size:13px;">Henüz kayıt yok.</div></div>
     ${sayanModu ? '<div style="text-align:right;"><button class="btn btn-ghost" id="hepsiBitti">Sayımımız bitti, merkeze bildir</button></div>' : ""}`;
@@ -409,6 +524,9 @@ function sayimEkrani(y, sayanModu = false) {
       const gozModu = bolge.startsWith(GOZ_ON) || bolgeSekme === "goz";
       $("bsRaf").classList.toggle("is-active", !gozModu); $("bsGoz").classList.toggle("is-active", gozModu);
       $("rafIzgara").classList.toggle("u-hidden", gozModu); $("gozAlan").classList.toggle("u-hidden", !gozModu);
+      const r0 = secRaf();
+      $("katBolme").classList.toggle("u-hidden", gozModu || !r0 || zeminMi(r0));
+      if (r0 && !zeminMi(r0)) { $("kbRaf").textContent = r0.ad; $("kbIpucu").textContent = `(1-${r0.kat || "?"} kat, 1-${r0.bolme || "?"} bölme)`; }
       if (gozModu) { gozAlanCiz(biten); return; }
       $("rafIzgara").innerHTML = raflar.map((r) => `<div class="raf-k ${biten.has(r.ad) ? "bitti" : benimBolge.get(r.ad) ? "var" : ""} ${bolge === r.ad ? "secili" : ""}" data-raf="${kacisEt(r.ad)}"><b>${kacisEt(r.ad)}</b>${benimBolge.get(r.ad) || 0}</div>`).join("") || '<span class="u-text-soft">Raf tanımı yok.</span>';
       $("rafIzgara").querySelectorAll("[data-raf]").forEach((d) => d.onclick = () => { bolgeSec(d.dataset.raf); });
@@ -452,6 +570,12 @@ function sayimEkrani(y, sayanModu = false) {
     const toplamSay = gozler.filter(sayilanGoz).length;
     $("bolgeBilgi").innerHTML = `Seçili: <b>${kacisEt(bolge || "—")}</b> · ${toplamSay}/${gozler.length} göz sayıldı`;
   };
+  if ($("katGir")) {
+    try { katV = localStorage.getItem("gsKat_" + y.id) || ""; bolmeV = localStorage.getItem("gsBolme_" + y.id) || ""; } catch (e) { /* yok */ }
+    $("katGir").value = katV; $("bolmeGir").value = bolmeV;
+    $("katGir").oninput = () => { katV = $("katGir").value.trim(); try { localStorage.setItem("gsKat_" + y.id, katV); } catch (e) { /* yok */ } if (secUrun) urunKutuCiz(); };
+    $("bolmeGir").oninput = () => { bolmeV = $("bolmeGir").value.trim(); try { localStorage.setItem("gsBolme_" + y.id, bolmeV); } catch (e) { /* yok */ } if (secUrun) urunKutuCiz(); };
+  }
   if ($("bsRaf")) { $("bsRaf").onclick = () => { bolgeSekme = "raf"; if (bolge.startsWith(GOZ_ON)) bolgeSec(""); else bolgeCiz(); }; $("bsGoz").onclick = () => { bolgeSekme = "goz"; bolgeCiz(); }; }
   const bolgeSec = (b) => { bolge = b; try { localStorage.setItem("gsBolge_" + y.id, b); } catch (e) { /* yok */ } if ($("bolgeGir")) $("bolgeGir").value = !raflar.some((r) => r.ad === b) && !b.startsWith(GOZ_ON) ? b : ""; bolgeCiz(); $("urunAra").focus(); };
   $("bolgeGir").value = merkez && (raflar.some((r) => r.ad === bolge) || bolge.startsWith(GOZ_ON)) ? "" : bolge;
@@ -611,49 +735,83 @@ function urunSec(u, barkod = "") {
     const reyon = bolge.slice(GOZ_ON.length);
     gid2 = gozler.find((g) => g.kod === u.kod && gozReyon(g) === reyon)?.id || (gozler.some((g) => g.id === gozIdHesap(u.kod, reyon)) ? gozIdHesap(u.kod, reyon) : "");
   }
-  secUrun = { ...u, barkod, gozId: gid2 };
+  if (degisenGoz && !u.gozId) {
+    if (u.kod === degisenGoz.kod) { toast("Bu, gözün kendi ürünü. Başka ürünü okutun ya da Vazgeç'e basın.", "error"); return; }
+    gid2 = gozler.some((g) => g.id === gozIdHesap(u.kod, degisenGoz.reyon)) ? gozIdHesap(u.kod, degisenGoz.reyon) : "";
+    secUrun = { ...u, barkod, gozId: gid2, yerine: degisenGoz.id, yerineAd: degisenGoz.ad, gozReyon: degisenGoz.reyon };
+  } else secUrun = { ...u, barkod, gozId: gid2 };
   urunKutuCiz();
   setTimeout(() => { const i = $("miktarGir"); if (i) { i.focus(); i.select(); } }, 30);
 }
 function urunKutuCiz() {
   const el = $("urunKutu");
   if (!el) return;
-  if (!secUrun) { el.innerHTML = ""; return; }
+  if (!secUrun && degisenGoz) {
+    document.body.classList.add("panel-acik");
+    el.innerHTML = `<div class="urun-kutu"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;">
+      <div><b>${kacisEt(degisenGoz.ad)}</b> gözünde başka ürün var.<div class="u-text-soft" style="font-size:12.5px;margin-top:4px;">Gözde duran ürünü barkodla okutun ya da yukarıdan arayın. ${kacisEt(degisenGoz.ad)} için 0 yazıldı.</div></div>
+      <button class="btn btn-ghost btn-sm" id="degisenVazgec">Vazgeç</button></div></div>`;
+    $("degisenVazgec").onclick = () => { degisenGoz = null; urunKutuCiz(); };
+    return;
+  }
+  if (!secUrun) { el.innerHTML = ""; document.body.classList.remove("panel-acik"); return; }
+  document.body.classList.add("panel-acik");
   const u = secUrun, tur2 = (aktifYer.tekrar || []).includes(u.kod);
   const ilgili = tumSatirlar.filter((s) => s.kod === u.kod && (tur2 ? Number(s.tur) === 2 : Number(s.tur || 1) === 1));
   const toplam = yuv(ilgili.reduce((t, s) => t + (Number(s.miktar) || 0), 0));
+  const gozModu = bolge.startsWith(GOZ_ON) && u.gozId && !u.yerine;
   el.innerHTML = `<div class="urun-kutu">
-    <div class="ad">${kacisEt(u.ad)}</div><div class="u-mono u-text-soft" style="font-size:12px;">${kacisEt(u.kod)} · ${kacisEt(u.birim || "")}${u.gozId ? " · toplama gözü" + ((g) => g && bolge.startsWith(GOZ_ON) && gozReyon(g) !== bolge.slice(GOZ_ON.length) ? ` (kayıtlı reyonu: ${kacisEt(gozReyon(g))})` : "")(gozler.find((g) => g.id === u.gozId)) : bolge.startsWith(GOZ_ON) ? " · <b>tanımsız göz</b> (" + kacisEt(bolge.slice(GOZ_ON.length)) + ")" : ""}${tur2 ? ' · <b style="color:var(--color-red)">2. SAYIM</b>' : ""}</div>
+    <button class="btn btn-ghost btn-sm" id="kutuKapat" style="float:right;" title="Kapat">✕</button>
+    ${u.yerine ? `<div class="badge badge-amber" style="margin-bottom:6px;">${kacisEt(u.yerineAd)} gözünde duruyor</div>` : ""}
+    <div class="ad">${kacisEt(u.ad)}</div><div class="u-mono u-text-soft" style="font-size:12px;">${kacisEt(u.kod)} · ${kacisEt(u.birim || "")}${u.gozId ? " · toplama gözü" + ((g) => g && bolge.startsWith(GOZ_ON) && gozReyon(g) !== bolge.slice(GOZ_ON.length) ? ` (kayıtlı reyonu: ${kacisEt(gozReyon(g))})` : "")(gozler.find((g) => g.id === u.gozId)) : u.yerine ? "" : bolge.startsWith(GOZ_ON) ? " · <b>tanımsız göz</b> (" + kacisEt(bolge.slice(GOZ_ON.length)) + ")" : ""}${tur2 ? ' · <b style="color:var(--color-red)">2. SAYIM</b>' : ""}</div>
     <div class="u-flex" style="gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap;">
       <input class="input miktar-giris" id="miktarGir" inputmode="decimal" placeholder="0" style="flex:1;min-width:140px;" />
       <span style="font-weight:700;">${kacisEt(u.birim || "")}</span>
       <button class="btn btn-primary" id="kaydetBtn" style="padding:12px 18px;">Kaydet</button>
     </div>
+    ${gozModu ? `<div class="u-flex" style="gap:6px;margin-top:8px;flex-wrap:wrap;">
+      <button class="btn btn-ghost btn-sm" id="gozBos" type="button">Gözde yok (0)</button>
+      <button class="btn btn-ghost btn-sm" id="gozBaska" type="button">Gözde başka ürün var</button></div>` : ""}
     <details style="margin-top:8px;"><summary style="cursor:pointer;font-size:12.5px;color:var(--color-ink-soft);">Koli / paket hesabı (adet × birim)</summary>
       <div class="u-flex" style="gap:6px;margin-top:6px;align-items:center;flex-wrap:wrap;">
         <input class="input" id="hAdet" inputmode="decimal" placeholder="Koli adedi" style="width:110px;" /> ×
         <input class="input" id="hBirim" inputmode="decimal" placeholder="Koli başı (kg/adet)" style="width:150px;" />
         <span id="hSonuc" class="u-text-soft"></span></div></details>
-    <div style="font-size:12.5px;margin-top:8px;" class="u-text-soft">${bolge ? `Bölge: <b>${kacisEt(bolge)}</b> · ` : '<b style="color:var(--color-red)">Bölge seçilmedi</b> · '}Bu üründe şimdiye kadar: <b>${n(toplam)} ${kacisEt(u.birim || "")}</b> (${ilgili.length} kayıt)</div>
+    <div style="font-size:12.5px;margin-top:8px;" class="u-text-soft">${bolge ? `Bölge: <b>${kacisEt(bolge)}</b>${secRaf() && !zeminMi(secRaf()) ? (katV && bolmeV ? ` · Kat <b>${kacisEt(katV)}</b> · Bölme <b>${kacisEt(bolmeV)}</b>` : ' · <b style="color:var(--color-red)">kat / bölme girin</b>') : ""} · ` : '<b style="color:var(--color-red)">Bölge seçilmedi</b> · '}Bu üründe şimdiye kadar: <b>${n(toplam)} ${kacisEt(u.birim || "")}</b> (${ilgili.length} kayıt)</div>
   </div>`;
   const hesap = () => { const a = ondalikOku($("hAdet").value), b = ondalikOku($("hBirim").value); if (a && b) { $("miktarGir").value = String(yuv(a * b)).replace(".", ","); $("hSonuc").textContent = `= ${n(a * b)}`; } };
   $("hAdet").oninput = hesap; $("hBirim").oninput = hesap;
-  const kaydet = async () => {
+  $("kutuKapat").onclick = () => { secUrun = null; urunKutuCiz(); };
+  const kaydet = async (zorla = null) => {
+    if (zorla !== null) $("miktarGir").value = String(zorla);
     const m = ondalikOku($("miktarGir").value);
-    if (!(m >= 0) || $("miktarGir").value.trim() === "") { toast("Miktarı yazın (yoksa 0).", "error"); return; }
-    if (m > 100000 && !(await onayIste({ baslik: "Çok büyük miktar", metin: `${n(m)} ${u.birim || ""} doğru mu?`, onayMetni: "Doğru" }))) return;
+    if (!(m >= 0) || $("miktarGir").value.trim() === "") { toast("Miktarı yazın (yoksa 0).", "error"); return false; }
+    const raf = aktifYer.tip === "merkez" ? secRaf() : null, zemin = raf && zeminMi(raf);
+    const kat = raf ? (zemin ? 0 : parseInt(katV) || 0) : 0, bol = raf ? (zemin ? 0 : parseInt(bolmeV) || 0) : 0;
+    if (raf && !zemin && (!kat || !bol)) { toast("Rafın kat ve bölmesini girin (bölge kutusunun altında).", "error", 5000); $("katGir")?.focus(); return false; }
+    if (m > 100000 && !(await onayIste({ baslik: "Çok büyük miktar", metin: `${n(m)} ${u.birim || ""} doğru mu?`, onayMetni: "Doğru" }))) return false;
     $("kaydetBtn").disabled = true;
     try {
       await addDoc(collection(db, "genelSayimSatirlari"), {
         gid: aktifYer.gid, yerKey: aktifYer.id, yerTip: aktifYer.tip, subeId: aktifYer.subeId || "",
-        kod: u.kod, ad: u.ad, birim: u.birim || "", miktar: yuv(m), tur: tur2 ? 2 : 1, bolge: bolge || "", barkod: u.barkod || "", gozId: u.gozId || "", gozReyon: bolge.startsWith(GOZ_ON) ? bolge.slice(GOZ_ON.length) : "",
+        kod: u.kod, ad: u.ad, birim: u.birim || "", miktar: yuv(m), tur: tur2 ? 2 : 1, bolge: bolge || "", barkod: u.barkod || "", rafId: raf ? raf.id : "", kat, bolme: bol, gozId: u.gozId || "", gozReyon: u.gozReyon || (bolge.startsWith(GOZ_ON) ? bolge.slice(GOZ_ON.length) : ""), yerine: u.yerine || "",
         sayan: ben.ad || ben.subeAdi || "", sayanUid: uid, tarih: serverTimestamp()
       });
       toast(`✓ ${u.ad}: ${n(m)} ${u.birim || ""}`, "success", 1500);
-      secUrun = null; urunKutuCiz(); $("urunAra").focus();
-    } catch (e) { toast("Kaydedilemedi: " + (e.code || e.message), "error"); $("kaydetBtn").disabled = false; }
+      if (u.yerine) degisenGoz = null;
+      secUrun = null; urunKutuCiz(); if (!degisenGoz) $("urunAra").blur();
+      return true;
+    } catch (e) { toast("Kaydedilemedi: " + (e.code || e.message), "error"); $("kaydetBtn").disabled = false; return false; }
   };
-  $("kaydetBtn").onclick = kaydet;
+  $("kaydetBtn").onclick = () => kaydet();
+  if ($("gozBos")) $("gozBos").onclick = () => kaydet(0);
+  if ($("gozBaska")) $("gozBaska").onclick = async () => {
+    const g = gozler.find((x) => x.id === u.gozId);
+    if (!(await kaydet(0))) return;
+    degisenGoz = { id: u.gozId, kod: u.kod, ad: u.ad, reyon: g ? gozReyon(g) : bolge.slice(GOZ_ON.length), uyariSeviyesi: g?.uyariSeviyesi || 0 };
+    urunKutuCiz();
+    setTimeout(() => $("urunAra")?.focus(), 50);
+  };
   $("miktarGir").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); kaydet(); } };
 }
 
@@ -664,7 +822,7 @@ function kayitlarimCiz() {
   const urunSay = new Set(tumSatirlar.map((s) => s.kod)).size;
   if (!benim.length) { el.innerHTML = `Henüz kaydınız yok. Bu yerde toplam ${tumSatirlar.length} kayıt, ${urunSay} ürün.`; return; }
   el.innerHTML = `<div class="u-text-soft" style="font-size:12px;margin-bottom:4px;">Sizin ${benim.length} kaydınız · bu yerde toplam ${tumSatirlar.length} kayıt, ${urunSay} ürün</div>` +
-    benim.slice(0, 40).map((s) => `<div class="kayit"><div><b>${kacisEt(s.ad)}</b> ${Number(s.tur) === 2 ? '<span class="badge badge-blue">2.</span>' : ""}<br><small>${kacisEt(s.bolge || "bölgesiz")} · ${saatYaz(s.tarih)}</small></div>
+    benim.slice(0, 40).map((s) => `<div class="kayit"><div><b>${kacisEt(s.ad)}</b> ${Number(s.tur) === 2 ? '<span class="badge badge-blue">2.</span>' : ""}<br><small>${kacisEt(s.bolge || "bölgesiz")}${s.kat ? ` · K${s.kat} B${s.bolme}` : ""} · ${saatYaz(s.tarih)}</small></div>
       <div class="u-flex" style="gap:6px;align-items:center;"><b>${n(s.miktar)} ${kacisEt(s.birim || "")}</b>
       ${aktifYer?.durum === "sayimda" ? `<button class="btn btn-ghost btn-sm" data-duz="${s.id}">✎</button><button class="btn btn-ghost btn-sm" data-sil="${s.id}">✕</button>` : ""}</div></div>`).join("");
   el.querySelectorAll("[data-sil]").forEach((b) => b.onclick = async () => {
