@@ -10,7 +10,7 @@ import { auth, signOut, sayfaKorumasi, db } from "./firebase.js";
 import {
   collection, doc, addDoc, updateDoc, deleteDoc, getDoc, getDocs, setDoc, onSnapshot, query, where, serverTimestamp, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { raflariDinle, katalogDinle } from "./veri.js?v=20261219";
+import { raflariDinle, katalogDinle, tumGozleriGetir, gozKaydet, gozId as gozIdHesap } from "./veri.js?v=20261219";
 import { arayuzHazirla, toast, onayIste, girdiIste, kacisEt, sayiBicimle, ondalikOku, BarkodTarayici } from "./utils.js";
 
 arayuzHazirla();
@@ -26,7 +26,9 @@ const norm = (s) => String(s || "").toLocaleLowerCase("tr").replace(/\s+/g, " ")
 const rozet = (d) => { const x = DURUM[d] || [d, "badge-gray"]; return `<span class="badge ${x[1]}">${x[0]}</span>`; };
 
 let ben = null, rol = "", uid = "", admin = false;
-let katalog = [], raflar = [], barkodMap = new Map();
+let katalog = [], raflar = [], barkodMap = new Map(), gozler = [];
+const GOZ_ON = "GÖZ: ";
+const gozReyon = (g) => String(g.reyon || "").trim() || "Reyonsuz";
 let dinleyiciler = [];
 const temizle = () => { dinleyiciler.forEach((f) => { try { f(); } catch (e) { /* yok */ } }); dinleyiciler = []; };
 
@@ -36,7 +38,10 @@ sayfaKorumasi(["admin", "depocu", "fabrika", "sube"], (k) => {
   ben = k; rol = k.rol; admin = rol === "admin"; uid = auth.currentUser?.uid || k.uid || "";
   $("kullaniciAdi").textContent = k.subeAdi || k.ad || ""; $("rolEtiketi").textContent = rol;
   katalogDinle((l) => { katalog = l.filter((u) => u.aktif !== false); });
-  if (rol === "admin" || rol === "depocu") raflariDinle((l) => { raflar = l.sort((a, b) => String(a.ad).localeCompare(String(b.ad), "tr", { numeric: true })); });
+  if (rol === "admin" || rol === "depocu") {
+    raflariDinle((l) => { raflar = l.sort((a, b) => String(a.ad).localeCompare(String(b.ad), "tr", { numeric: true })); });
+    tumGozleriGetir().then((l) => { gozler = l.sort((a, b) => gozReyon(a).localeCompare(gozReyon(b), "tr", { numeric: true }) || String(a.ad).localeCompare(String(b.ad), "tr")); }).catch(() => {});
+  }
   onSnapshot(collection(db, "barkodlar"), (s) => { barkodMap = new Map(s.docs.filter((d) => d.id !== "_sayac").map((d) => [d.id, d.data()])); }, () => {});
   if (admin) yonetimListesi(); else sayanGiris();
 });
@@ -159,7 +164,7 @@ function sayimDetay(gid) {
       await updateDoc(doc(db, "genelSayimYerleri", b.dataset.bitir), { durum: "bitti", bitiren: ben.ad || "", bitisTarihi: serverTimestamp(), fark: { durum: "bekliyor", istek: serverTimestamp() } });
     });
     $("icerik").querySelectorAll("[data-yenidenac]").forEach((b) => b.onclick = async () => { await updateDoc(doc(db, "genelSayimYerleri", b.dataset.yenidenac), { durum: "sayimda" }); toast("Yeniden sayıma açıldı.", "info"); });
-    $("icerik").querySelectorAll("[data-onay]").forEach((b) => b.onclick = () => onayModal(yer(b.dataset.onay)));
+    $("icerik").querySelectorAll("[data-onay]").forEach((b) => b.onclick = () => onayModal(yer(b.dataset.onay), satirlar.filter((s) => s.yerKey === b.dataset.onay)));
     $("icerik").querySelectorAll("[data-mikrotekrar]").forEach((b) => b.onclick = async () => { await updateDoc(doc(db, "genelSayimYerleri", b.dataset.mikrotekrar), { "mikroSayim.durum": "bekliyor", "mikroSayim.mesaj": "" }); });
     if ($("gsKapat")) $("gsKapat").onclick = async () => {
       const acik = yerler.filter((y) => y.durum !== "onaylandi");
@@ -240,7 +245,35 @@ async function farklarModal(y) {
   };
 }
 
-async function onayModal(y) {
+/* Toplama gözlerinde sayılan miktarlar (2. sayım istenen üründe 2. sayım geçerli) -> {gozId: miktar} */
+function gozSayimlari(y, satirlar) {
+  const t1 = new Map(), t2 = new Map(), tekrar = new Set(y.tekrar || []);
+  for (const s of satirlar) {
+    if (!s.gozId) continue;
+    const m = Number(s.tur) === 2 ? t2 : t1;
+    m.set(s.gozId, (m.get(s.gozId) || 0) + (Number(s.miktar) || 0));
+  }
+  const kodu = new Map(satirlar.filter((s) => s.gozId).map((s) => [s.gozId, s.kod]));
+  const sonuc = new Map();
+  for (const id of new Set([...t1.keys(), ...t2.keys()])) {
+    const ikinci = t2.has(id) && (tekrar.has(kodu.get(id)) || !t1.has(id));
+    sonuc.set(id, yuv(ikinci ? t2.get(id) : t1.get(id)));
+  }
+  return sonuc;
+}
+/* Gözü tanımlı olmadan toplama alanında sayılanlar -> [{kod, ad, birim, reyon, miktar}] */
+function tanimsizGozler(y, satirlar) {
+  const t1 = new Map(), t2 = new Map(), bilgi = new Map(), tekrar = new Set(y.tekrar || []);
+  for (const s of satirlar) {
+    if (s.gozId || !(s.bolge || "").startsWith(GOZ_ON)) continue;
+    const reyon = s.gozReyon || s.bolge.slice(GOZ_ON.length), a = `${s.kod}|${reyon}`;
+    if (gozler.some((g) => (g.kod === s.kod && gozReyon(g) === reyon) || g.id === gozIdHesap(s.kod, reyon))) continue;   // gözü var (sonradan tanımlanmış)
+    (Number(s.tur) === 2 ? t2 : t1).set(a, ((Number(s.tur) === 2 ? t2 : t1).get(a) || 0) + (Number(s.miktar) || 0));
+    bilgi.set(a, { kod: s.kod, ad: s.ad, birim: s.birim || "", reyon });
+  }
+  return [...bilgi].map(([a, b]) => ({ ...b, miktar: yuv(t2.has(a) && (tekrar.has(b.kod) || !t1.has(a)) ? t2.get(a) : t1.get(a)) }));
+}
+async function onayModal(y, satirlar = []) {
   let f;
   try { f = await farkVerisi(y.id); } catch (e) { toast(e.message, "error"); return; }
   const root = $("modalRoot");
@@ -250,6 +283,11 @@ async function onayModal(y) {
       Net fark: <b class="${f.toplamFark < 0 ? "eksi" : "arti"}">${tl(f.toplamFark)} ₺</b>.</p>
     ${f.sayilmayan.length ? `<label style="display:block;font-size:13.5px;background:var(--color-amber-bg);padding:10px;border-radius:8px;"><input type="checkbox" id="oSifir" />
       Sayılmayan ama Mikro'da stoğu olan <b>${f.sayilmayan.length} ürünü</b> 0 olarak yaz (${tl(f.sayilmayanTutar)} ₺). İşaretlemezseniz onların stoğu Mikro'da olduğu gibi kalır.</label>` : ""}
+    ${y.tip === "merkez" && gozSayimlari(y, satirlar).size ? `<label style="display:block;font-size:13.5px;margin-top:8px;"><input type="checkbox" id="oGoz" checked />
+      Toplama gözlerindeki miktarları sayılana göre güncelle (${gozSayimlari(y, satirlar).size} göz). Sayılmayan gözler olduğu gibi kalır.</label>` : ""}
+    ${y.tip === "merkez" && tanimsizGozler(y, satirlar).length ? `<label style="display:block;font-size:13.5px;margin-top:8px;"><input type="checkbox" id="oYeniGoz" checked />
+      Gözü tanımlı olmadan toplama alanında sayılan <b>${tanimsizGozler(y, satirlar).length} ürünü</b> göz olarak tanımla (sayılan miktarla, uyarı seviyesi sonra ikmal ekranından girilir):
+      <span class="u-text-soft">${tanimsizGozler(y, satirlar).slice(0, 6).map((g) => kacisEt(`${g.ad} (${g.reyon})`)).join(", ")}${tanimsizGozler(y, satirlar).length > 6 ? "…" : ""}</span></label>` : ""}
     ${y.durum === "sayimda" ? '<p style="color:var(--color-red);font-size:13px;">Bu yerde sayım hâlâ açık. Onaylayınca kapanır.</p>' : ""}
     <p class="u-text-soft" style="font-size:12.5px;">Fiş yazıldıktan sonra Mikro'da "sayım sonuçlarını stoklara aktar" her zamanki gibi yapılır.</p>
     <div class="modal__actions"><button class="btn btn-ghost" data-role="iptal">Vazgeç</button><button class="btn btn-primary" data-role="ok">Onayla ve Mikro'ya yaz</button></div></div></div>`;
@@ -260,7 +298,28 @@ async function onayModal(y) {
     try {
       await updateDoc(doc(db, "genelSayimYerleri", y.id), { durum: "onaylandi", sifirla: !!$("oSifir")?.checked, onaylayan: ben.ad || "", onayTarihi: serverTimestamp(),
         mikroSayim: { durum: "bekliyor", istek: serverTimestamp() } });
-      kapat(); toast("Onaylandı, Mikro'ya sayım fişi yazılıyor.", "success");
+      let gozMesaj = "";
+      if ($("oGoz")?.checked) {
+        const gs = gozSayimlari(y, satirlar);
+        let tamam = 0;
+        const hepsi = await tumGozleriGetir().catch(() => gozler);
+        for (const [id, miktar] of gs) {
+          const g = hepsi.find((x) => x.id === id);
+          if (!g) continue;
+          try { await gozKaydet(g.kod, { ad: g.ad, reyon: g.reyon, birim: g.birim, miktar, uyariSeviyesi: g.uyariSeviyesi, not: "Genel sayım" }, ben.ad || "admin", "sayim", id); tamam++; }
+          catch (e) { console.warn("göz güncellenemedi", id, e); }
+        }
+        gozMesaj = ` ${tamam} toplama gözü güncellendi.`;
+      }
+      if ($("oYeniGoz")?.checked) {
+        let yeni = 0;
+        for (const g of tanimsizGozler(y, satirlar)) {
+          try { await gozKaydet(g.kod, { ad: g.ad, reyon: g.reyon, birim: g.birim, miktar: g.miktar, uyariSeviyesi: 0, not: "Genel sayımda tanımlandı" }, ben.ad || "admin", "tanim"); yeni++; }
+          catch (e) { console.warn("göz tanımlanamadı", g, e); }
+        }
+        gozMesaj += ` ${yeni} yeni göz tanımlandı.`;
+      }
+      kapat(); toast("Onaylandı, Mikro'ya sayım fişi yazılıyor." + gozMesaj, "success", 5000);
     } catch (e) { ev.target.disabled = false; toast(e.code || e.message, "error"); }
   };
 }
@@ -326,7 +385,8 @@ function sayimEkrani(y, sayanModu = false) {
     <div id="tekrarBant"></div>
     <div class="blok">
       <h4>Bölge</h4>
-      ${merkez ? `<div class="raf-izgara" id="rafIzgara"></div><div class="u-flex" style="gap:8px;margin-top:8px;flex-wrap:wrap;"><input class="input" id="bolgeGir" placeholder="Raf dışı alan (örn. Soğuk oda, Rampa)…" style="max-width:280px;" /><button class="btn btn-ghost btn-sm" id="bolgeBitti">✓ Bu bölge bitti</button></div>`
+      ${merkez ? `<div class="u-flex" style="gap:6px;margin-bottom:8px;"><button class="btn btn-ghost btn-sm" id="bsRaf" type="button">Raflar</button><button class="btn btn-ghost btn-sm" id="bsGoz" type="button">Toplama alanı (gözler)</button></div>
+        <div class="raf-izgara" id="rafIzgara"></div><div id="gozAlan" class="u-hidden"></div><div class="u-flex" style="gap:8px;margin-top:8px;flex-wrap:wrap;"><input class="input" id="bolgeGir" placeholder="Raf dışı alan (örn. Soğuk oda, Rampa)…" style="max-width:280px;" /><button class="btn btn-ghost btn-sm" id="bolgeBitti">✓ Bu bölge bitti</button></div>`
         : `<div class="u-flex" style="gap:8px;flex-wrap:wrap;"><input class="input" id="bolgeGir" list="bolgeListe" placeholder="Bölge (örn. Ön raf, Depo, Soğuk oda)…" style="max-width:300px;" /><datalist id="bolgeListe"></datalist><button class="btn btn-ghost btn-sm" id="bolgeBitti">✓ Bu bölge bitti</button></div>`}
       <div class="u-text-soft" style="font-size:12.5px;margin-top:6px;" id="bolgeBilgi"></div>
     </div>
@@ -346,6 +406,10 @@ function sayimEkrani(y, sayanModu = false) {
     tumSatirlar.forEach((s) => benimBolge.set(s.bolge || "", (benimBolge.get(s.bolge || "") || 0) + 1));
     const biten = new Set(aktifYer.bitenBolgeler || []);
     if (merkez && $("rafIzgara")) {
+      const gozModu = bolge.startsWith(GOZ_ON) || bolgeSekme === "goz";
+      $("bsRaf").classList.toggle("is-active", !gozModu); $("bsGoz").classList.toggle("is-active", gozModu);
+      $("rafIzgara").classList.toggle("u-hidden", gozModu); $("gozAlan").classList.toggle("u-hidden", !gozModu);
+      if (gozModu) { gozAlanCiz(biten); return; }
       $("rafIzgara").innerHTML = raflar.map((r) => `<div class="raf-k ${biten.has(r.ad) ? "bitti" : benimBolge.get(r.ad) ? "var" : ""} ${bolge === r.ad ? "secili" : ""}" data-raf="${kacisEt(r.ad)}"><b>${kacisEt(r.ad)}</b>${benimBolge.get(r.ad) || 0}</div>`).join("") || '<span class="u-text-soft">Raf tanımı yok.</span>';
       $("rafIzgara").querySelectorAll("[data-raf]").forEach((d) => d.onclick = () => { bolgeSec(d.dataset.raf); });
       const sayilan = raflar.filter((r) => benimBolge.get(r.ad)).length;
@@ -355,8 +419,42 @@ function sayimEkrani(y, sayanModu = false) {
       $("bolgeBilgi").innerHTML = `Seçili: <b>${kacisEt(bolge || "—")}</b>${biten.size ? ` · bitenler: ${kacisEt([...biten].join(", "))}` : ""}`;
     }
   };
-  const bolgeSec = (b) => { bolge = b; try { localStorage.setItem("gsBolge_" + y.id, b); } catch (e) { /* yok */ } if ($("bolgeGir") && !raflar.some((r) => r.ad === b)) $("bolgeGir").value = b; bolgeCiz(); $("urunAra").focus(); };
-  $("bolgeGir").value = merkez && raflar.some((r) => r.ad === bolge) ? "" : bolge;
+  let bolgeSekme = bolge.startsWith(GOZ_ON) ? "goz" : "raf";
+  const gozAlanCiz = (biten) => {
+    const reyonlar = [...new Set([...gozler.map(gozReyon), ...tumSatirlar.filter((s) => (s.bolge || "").startsWith(GOZ_ON)).map((s) => s.bolge.slice(GOZ_ON.length)),
+      ...(bolge.startsWith(GOZ_ON) ? [bolge.slice(GOZ_ON.length)] : [])])];
+    const sayilanGoz = (g) => tumSatirlar.some((s) => (s.gozId ? s.gozId === g.id : s.kod === g.kod && s.bolge === GOZ_ON + gozReyon(g)));
+    const secReyon = bolge.startsWith(GOZ_ON) ? bolge.slice(GOZ_ON.length) : "";
+    const tanimsiz = (r) => {   // bu reyonda gözü tanımlı olmadan sayılan ürünler
+      const m = new Map();
+      tumSatirlar.filter((s) => s.bolge === GOZ_ON + r && !s.gozId).forEach((s) => m.set(s.kod, s.ad));
+      return [...m];
+    };
+    $("gozAlan").innerHTML =
+      `<div class="raf-izgara">${reyonlar.map((r) => {
+        const l = gozler.filter((g) => gozReyon(g) === r), say = l.filter(sayilanGoz).length;
+        const ek = tanimsiz(r).length;
+        return `<div class="raf-k ${biten.has(GOZ_ON + r) ? "bitti" : say || ek ? "var" : ""} ${secReyon === r ? "secili" : ""}" data-reyon="${kacisEt(r)}"><b>${kacisEt(r)}</b>${say}/${l.length}${ek ? ` +${ek}` : ""}</div>`;
+      }).join("")}<div class="raf-k" id="yeniReyon" title="Listede olmayan reyon / göz"><b>+</b>Başka reyon</div></div>` +
+      (secReyon ? `<div style="margin-top:10px;">${gozler.filter((g) => gozReyon(g) === secReyon).map((g) => `<button class="btn btn-ghost btn-sm" style="margin:3px;${sayilanGoz(g) ? "background:var(--color-green-bg);border-color:var(--color-green);" : ""}" data-goz="${kacisEt(g.id)}">${sayilanGoz(g) ? "✓ " : ""}${kacisEt(g.ad || g.kod)}</button>`).join("")}
+        ${tanimsiz(secReyon).map(([kod, ad]) => `<span class="badge badge-amber" style="margin:3px;">✓ ${kacisEt(ad || kod)} (tanımsız göz)</span>`).join("")}
+        <div class="u-text-soft" style="font-size:12.5px;margin-top:6px;">Gözü tanımlı olmayan ürünü barkodla okutun ya da yukarıdan arayın; bu reyona yazılır. Admin onaylarken bu gözleri tanımlayabilir.</div></div>`
+        : '<div class="u-text-soft" style="font-size:12.5px;margin-top:6px;">Reyon seçin, sonra gözdeki ürüne dokunun. Listede olmayan reyon için "+ Başka reyon".</div>');
+    $("yeniReyon").onclick = async () => {
+      const r = await girdiIste({ baslik: "Başka reyon", etiket: "Reyon / göz adı", placeholder: "örn. B, ADA, Kasa önü", onayMetni: "Seç" });
+      if (r && r.trim()) bolgeSec(GOZ_ON + r.trim().toLocaleUpperCase("tr"));
+    };
+    $("gozAlan").querySelectorAll("[data-reyon]").forEach((d) => d.onclick = () => bolgeSec(GOZ_ON + d.dataset.reyon));
+    $("gozAlan").querySelectorAll("[data-goz]").forEach((d) => d.onclick = () => {
+      const g = gozler.find((x) => x.id === d.dataset.goz); if (!g) return;
+      urunSec({ kod: g.kod, ad: g.ad || g.kod, birim: g.birim || "", gozId: g.id });
+    });
+    const toplamSay = gozler.filter(sayilanGoz).length;
+    $("bolgeBilgi").innerHTML = `Seçili: <b>${kacisEt(bolge || "—")}</b> · ${toplamSay}/${gozler.length} göz sayıldı`;
+  };
+  if ($("bsRaf")) { $("bsRaf").onclick = () => { bolgeSekme = "raf"; if (bolge.startsWith(GOZ_ON)) bolgeSec(""); else bolgeCiz(); }; $("bsGoz").onclick = () => { bolgeSekme = "goz"; bolgeCiz(); }; }
+  const bolgeSec = (b) => { bolge = b; try { localStorage.setItem("gsBolge_" + y.id, b); } catch (e) { /* yok */ } if ($("bolgeGir")) $("bolgeGir").value = !raflar.some((r) => r.ad === b) && !b.startsWith(GOZ_ON) ? b : ""; bolgeCiz(); $("urunAra").focus(); };
+  $("bolgeGir").value = merkez && (raflar.some((r) => r.ad === bolge) || bolge.startsWith(GOZ_ON)) ? "" : bolge;
   $("bolgeGir").onchange = () => bolgeSec($("bolgeGir").value.trim());
   $("bolgeBitti").onclick = async () => {
     if (!bolge) { toast("Önce bölge seçin.", "error"); return; }
@@ -507,7 +605,13 @@ function tekrarCiz() {
 function urunSec(u, barkod = "") {
   if (!u?.kod) { toast("Bu ürünün stok kodu yok.", "error"); return; }
   if (!aktifYer || aktifYer.durum !== "sayimda") { toast("Sayım açık değil.", "error"); return; }
-  secUrun = { ...u, barkod };
+  let gid2 = u.gozId || "";
+  if (!gid2 && bolge.startsWith(GOZ_ON)) {
+    // aynı reyonda tanımlı göz; yoksa bu ürünün sistemdeki gözü (bir ürünün tek normal gözü, ADA ayrı olabilir)
+    const reyon = bolge.slice(GOZ_ON.length);
+    gid2 = gozler.find((g) => g.kod === u.kod && gozReyon(g) === reyon)?.id || (gozler.some((g) => g.id === gozIdHesap(u.kod, reyon)) ? gozIdHesap(u.kod, reyon) : "");
+  }
+  secUrun = { ...u, barkod, gozId: gid2 };
   urunKutuCiz();
   setTimeout(() => { const i = $("miktarGir"); if (i) { i.focus(); i.select(); } }, 30);
 }
@@ -519,7 +623,7 @@ function urunKutuCiz() {
   const ilgili = tumSatirlar.filter((s) => s.kod === u.kod && (tur2 ? Number(s.tur) === 2 : Number(s.tur || 1) === 1));
   const toplam = yuv(ilgili.reduce((t, s) => t + (Number(s.miktar) || 0), 0));
   el.innerHTML = `<div class="urun-kutu">
-    <div class="ad">${kacisEt(u.ad)}</div><div class="u-mono u-text-soft" style="font-size:12px;">${kacisEt(u.kod)} · ${kacisEt(u.birim || "")}${tur2 ? ' · <b style="color:var(--color-red)">2. SAYIM</b>' : ""}</div>
+    <div class="ad">${kacisEt(u.ad)}</div><div class="u-mono u-text-soft" style="font-size:12px;">${kacisEt(u.kod)} · ${kacisEt(u.birim || "")}${u.gozId ? " · toplama gözü" + ((g) => g && bolge.startsWith(GOZ_ON) && gozReyon(g) !== bolge.slice(GOZ_ON.length) ? ` (kayıtlı reyonu: ${kacisEt(gozReyon(g))})` : "")(gozler.find((g) => g.id === u.gozId)) : bolge.startsWith(GOZ_ON) ? " · <b>tanımsız göz</b> (" + kacisEt(bolge.slice(GOZ_ON.length)) + ")" : ""}${tur2 ? ' · <b style="color:var(--color-red)">2. SAYIM</b>' : ""}</div>
     <div class="u-flex" style="gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap;">
       <input class="input miktar-giris" id="miktarGir" inputmode="decimal" placeholder="0" style="flex:1;min-width:140px;" />
       <span style="font-weight:700;">${kacisEt(u.birim || "")}</span>
@@ -542,7 +646,7 @@ function urunKutuCiz() {
     try {
       await addDoc(collection(db, "genelSayimSatirlari"), {
         gid: aktifYer.gid, yerKey: aktifYer.id, yerTip: aktifYer.tip, subeId: aktifYer.subeId || "",
-        kod: u.kod, ad: u.ad, birim: u.birim || "", miktar: yuv(m), tur: tur2 ? 2 : 1, bolge: bolge || "", barkod: u.barkod || "",
+        kod: u.kod, ad: u.ad, birim: u.birim || "", miktar: yuv(m), tur: tur2 ? 2 : 1, bolge: bolge || "", barkod: u.barkod || "", gozId: u.gozId || "", gozReyon: bolge.startsWith(GOZ_ON) ? bolge.slice(GOZ_ON.length) : "",
         sayan: ben.ad || ben.subeAdi || "", sayanUid: uid, tarih: serverTimestamp()
       });
       toast(`✓ ${u.ad}: ${n(m)} ${u.birim || ""}`, "success", 1500);
