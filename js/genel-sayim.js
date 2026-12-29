@@ -564,37 +564,63 @@ function sayimEkrani(y, sayanModu = false) {
     }
   };
   let bolgeSekme = bolge.startsWith(GOZ_ON) ? "goz" : "raf";
+  let gozGrup = "", gozAra = "";
+  const grupOf = (r) => String(r).split(".")[0];
+  const dogal = (a, b) => String(a).localeCompare(String(b), "tr", { numeric: true });
   const gozAlanCiz = (biten) => {
     const reyonlar = [...new Set([...gozler.map(gozReyon), ...tumSatirlar.filter((s) => (s.bolge || "").startsWith(GOZ_ON)).map((s) => s.bolge.slice(GOZ_ON.length)),
-      ...(bolge.startsWith(GOZ_ON) ? [bolge.slice(GOZ_ON.length)] : [])])];
+      ...(bolge.startsWith(GOZ_ON) ? [bolge.slice(GOZ_ON.length)] : [])])].sort(dogal);
     const sayilanGoz = (g) => tumSatirlar.some((s) => (s.gozId ? s.gozId === g.id : s.kod === g.kod && s.bolge === GOZ_ON + gozReyon(g)));
     const secReyon = bolge.startsWith(GOZ_ON) ? bolge.slice(GOZ_ON.length) : "";
-    const tanimsiz = (r) => {   // bu reyonda gözü tanımlı olmadan sayılan ürünler
-      const m = new Map();
-      tumSatirlar.filter((s) => s.bolge === GOZ_ON + r && !s.gozId).forEach((s) => m.set(s.kod, s.ad));
-      return [...m];
+    if (secReyon && !gozGrup && !gozAra) gozGrup = grupOf(secReyon);
+    const tanimsiz = (r) => { const m = new Map(); tumSatirlar.filter((s) => s.bolge === GOZ_ON + r && !s.gozId).forEach((s) => m.set(s.kod, s.ad)); return [...m]; };
+    const reyonBilgi = (r) => { const l = gozler.filter((g) => gozReyon(g) === r); return { l, say: l.filter(sayilanGoz).length, ek: tanimsiz(r).length }; };
+    const gruplar = [...new Set(reyonlar.map(grupOf))].sort(dogal);
+    const grupSay = (gr) => { let t = 0, sy = 0; reyonlar.filter((r) => grupOf(r) === gr).forEach((r) => { const b = reyonBilgi(r); t += b.l.length || 1; sy += b.l.length ? b.say : (b.ek ? 1 : 0); }); return { t, sy }; };
+    const tileHtml = (r) => {
+      const b = reyonBilgi(r), ad = b.l.length === 1 ? (b.l[0].ad || b.l[0].kod) : b.l.length ? `${b.l.length} ürün` : "tanımsız";
+      const tam = b.l.length && b.say === b.l.length;
+      return `<div class="raf-k ${tam || biten.has(GOZ_ON + r) ? "bitti" : b.say || b.ek ? "var" : ""} ${secReyon === r ? "secili" : ""}" data-reyon="${kacisEt(r)}" style="min-height:58px;">
+        <b>${tam ? "✓ " : ""}${kacisEt(r)}</b><span style="display:block;font-size:10.5px;line-height:1.2;max-height:2.4em;overflow:hidden;">${kacisEt(ad)}</span>${b.l.length > 1 ? `${b.say}/${b.l.length}` : ""}${b.ek ? ` +${b.ek}` : ""}</div>`;
     };
-    $("gozAlan").innerHTML =
-      `<div class="raf-izgara">${reyonlar.map((r) => {
-        const l = gozler.filter((g) => gozReyon(g) === r), say = l.filter(sayilanGoz).length;
-        const ek = tanimsiz(r).length;
-        return `<div class="raf-k ${biten.has(GOZ_ON + r) ? "bitti" : say || ek ? "var" : ""} ${secReyon === r ? "secili" : ""}" data-reyon="${kacisEt(r)}"><b>${kacisEt(r)}</b>${say}/${l.length}${ek ? ` +${ek}` : ""}</div>`;
-      }).join("")}<div class="raf-k" id="yeniReyon" title="Listede olmayan reyon / göz"><b>+</b>Başka reyon</div></div>` +
-      (secReyon ? `<div style="margin-top:10px;">${gozler.filter((g) => gozReyon(g) === secReyon).map((g) => `<button class="btn btn-ghost btn-sm" style="margin:3px;${sayilanGoz(g) ? "background:var(--color-green-bg);border-color:var(--color-green);" : ""}" data-goz="${kacisEt(g.id)}">${sayilanGoz(g) ? "✓ " : ""}${kacisEt(g.ad || g.kod)}</button>`).join("")}
-        ${tanimsiz(secReyon).map(([kod, ad]) => `<span class="badge badge-amber" style="margin:3px;">✓ ${kacisEt(ad || kod)} (tanımsız göz)</span>`).join("")}
-        <div class="u-text-soft" style="font-size:12.5px;margin-top:6px;">Gözü tanımlı olmayan ürünü barkodla okutun ya da yukarıdan arayın; bu reyona yazılır. Admin onaylarken bu gözleri tanımlayabilir.</div></div>`
-        : '<div class="u-text-soft" style="font-size:12.5px;margin-top:6px;">Reyon seçin, sonra gözdeki ürüne dokunun. Listede olmayan reyon için "+ Başka reyon".</div>');
+    const aranan = norm(gozAra);
+    const gosterilen = aranan ? reyonlar.filter((r) => norm(r).includes(aranan) || gozler.some((g) => gozReyon(g) === r && norm(`${g.ad} ${g.kod}`).includes(aranan))).slice(0, 80)
+      : gozGrup ? reyonlar.filter((r) => grupOf(r) === gozGrup) : [];
+    if (!$("gozAraGir")) {
+      $("gozAlan").innerHTML = `<input class="input" id="gozAraGir" placeholder="Göz ya da ürün ara (örn. A1.5, leblebi)…" autocomplete="off" style="margin-bottom:8px;" />
+        <div id="gozGruplar" class="u-flex" style="gap:6px;flex-wrap:wrap;"></div><div id="gozKutular" style="margin-top:8px;"></div>`;
+      $("gozAraGir").oninput = () => { gozAra = $("gozAraGir").value.trim(); bolgeCiz(); };
+    }
+    $("gozGruplar").innerHTML = gruplar.map((gr) => { const c = grupSay(gr); return `<button class="btn btn-ghost btn-sm ${gozGrup === gr && !aranan ? "is-active" : ""}" data-grup="${kacisEt(gr)}" style="${c.sy && c.sy >= c.t ? "background:var(--color-green-bg);border-color:var(--color-green);" : ""}">${kacisEt(gr)} <small>${c.sy}/${c.t}</small></button>`; }).join("")
+      + '<button class="btn btn-ghost btn-sm" id="yeniReyon" type="button">+ Başka göz</button>';
+    $("gozKutular").innerHTML = (gosterilen.length ? `<div class="raf-izgara">${gosterilen.map(tileHtml).join("")}</div>` :
+      `<div class="u-text-soft" style="font-size:12.5px;">${aranan ? "Bulunamadı." : "Yukarıdan bir grup seçin ya da göz / ürün arayın. Göze dokununca ürünü açılır."}</div>`) +
+      (secReyon && tanimsiz(secReyon).length ? `<div style="margin-top:6px;">${tanimsiz(secReyon).map(([kod, ad]) => `<span class="badge badge-amber" style="margin:2px;">✓ ${kacisEt(ad || kod)} (tanımsız göz, ${kacisEt(secReyon)})</span>`).join("")}</div>` : "");
+    $("gozGruplar").querySelectorAll("[data-grup]").forEach((d) => d.onclick = () => { gozGrup = d.dataset.grup; gozAra = ""; $("gozAraGir").value = ""; bolgeCiz(); });
     $("yeniReyon").onclick = async () => {
-      const r = await girdiIste({ baslik: "Başka reyon", etiket: "Reyon / göz adı", placeholder: "örn. B, ADA, Kasa önü", onayMetni: "Seç" });
-      if (r && r.trim()) bolgeSec(GOZ_ON + r.trim().toLocaleUpperCase("tr"));
+      const r = await girdiIste({ baslik: "Başka göz", etiket: "Göz / reyon adı", placeholder: "örn. A1.50, Kasa önü", onayMetni: "Seç" });
+      if (r && r.trim()) { bolgeSec(GOZ_ON + r.trim().toLocaleUpperCase("tr"), false); toast("Gözdeki ürünü barkodla okutun ya da yukarıdan arayın.", "info", 4000); }
     };
-    $("gozAlan").querySelectorAll("[data-reyon]").forEach((d) => d.onclick = () => bolgeSec(GOZ_ON + d.dataset.reyon));
-    $("gozAlan").querySelectorAll("[data-goz]").forEach((d) => d.onclick = () => {
-      const g = gozler.find((x) => x.id === d.dataset.goz); if (!g) return;
-      urunSec({ kod: g.kod, ad: g.ad || g.kod, birim: g.birim || "", gozId: g.id });
+    $("gozKutular").querySelectorAll("[data-reyon]").forEach((d) => d.onclick = () => {
+      const r = d.dataset.reyon;
+      bolgeSec(GOZ_ON + r, false);
+      const l = gozler.filter((g) => gozReyon(g) === r);
+      if (l.length === 1) urunSec({ kod: l[0].kod, ad: l[0].ad || l[0].kod, birim: l[0].birim || "", gozId: l[0].id });
+      else if (l.length > 1) gozSecimPaneli(r, l, sayilanGoz);
+      else toast(`${r}: gözdeki ürünü barkodla okutun ya da yukarıdan arayın.`, "info", 4000);
     });
     const toplamSay = gozler.filter(sayilanGoz).length;
     $("bolgeBilgi").innerHTML = `Seçili: <b>${kacisEt(bolge || "—")}</b> · ${toplamSay}/${gozler.length} göz sayıldı`;
+  };
+  /* Aynı gözde birden çok ürün: alttaki panelde seçtir */
+  const gozSecimPaneli = (r, l, sayilanGoz) => {
+    const el = $("urunKutu"); if (!el) return;
+    secUrun = null; document.body.classList.add("panel-acik");
+    el.innerHTML = `<div class="urun-kutu"><button class="btn btn-ghost btn-sm" id="secKapat" style="float:right;">✕</button>
+      <div class="ad">${kacisEt(r)}</div><div class="u-text-soft" style="font-size:12.5px;margin-bottom:8px;">Bu gözde ${l.length} ürün var, sayacağınızı seçin.</div>
+      ${l.map((g) => `<button class="btn btn-ghost" style="display:block;width:100%;text-align:left;margin-bottom:6px;${sayilanGoz(g) ? "background:var(--color-green-bg);border-color:var(--color-green);" : ""}" data-gsec="${kacisEt(g.id)}">${sayilanGoz(g) ? "✓ " : ""}${kacisEt(g.ad || g.kod)} <small class="u-mono u-text-soft">${kacisEt(g.kod)}</small></button>`).join("")}</div>`;
+    $("secKapat").onclick = () => { el.innerHTML = ""; document.body.classList.remove("panel-acik"); };
+    el.querySelectorAll("[data-gsec]").forEach((b) => b.onclick = () => { const g = l.find((x) => x.id === b.dataset.gsec); urunSec({ kod: g.kod, ad: g.ad || g.kod, birim: g.birim || "", gozId: g.id }); });
   };
   if ($("katGir")) {
     try { katV = localStorage.getItem("gsKat_" + y.id) || ""; bolmeV = localStorage.getItem("gsBolme_" + y.id) || ""; } catch (e) { /* yok */ }
@@ -603,7 +629,7 @@ function sayimEkrani(y, sayanModu = false) {
     $("bolmeGir").oninput = () => { bolmeV = $("bolmeGir").value.trim(); try { localStorage.setItem("gsBolme_" + y.id, bolmeV); } catch (e) { /* yok */ } if (secUrun) urunKutuCiz(); };
   }
   if ($("bsRaf")) { $("bsRaf").onclick = () => { bolgeSekme = "raf"; if (bolge.startsWith(GOZ_ON)) bolgeSec(""); else bolgeCiz(); }; $("bsGoz").onclick = () => { bolgeSekme = "goz"; bolgeCiz(); }; }
-  const bolgeSec = (b) => { bolge = b; try { localStorage.setItem("gsBolge_" + y.id, b); } catch (e) { /* yok */ } if ($("bolgeGir")) $("bolgeGir").value = !raflar.some((r) => r.ad === b) && !b.startsWith(GOZ_ON) ? b : ""; bolgeCiz(); $("urunAra").focus(); };
+  const bolgeSec = (b, odak = true) => { bolge = b; try { localStorage.setItem("gsBolge_" + y.id, b); } catch (e) { /* yok */ } if ($("bolgeGir")) $("bolgeGir").value = !raflar.some((r) => r.ad === b) && !b.startsWith(GOZ_ON) ? b : ""; bolgeCiz(); if (odak && !b.startsWith(GOZ_ON)) $("urunAra").focus(); };
   $("bolgeGir").value = merkez && (raflar.some((r) => r.ad === bolge) || bolge.startsWith(GOZ_ON)) ? "" : bolge;
   $("bolgeGir").onchange = () => bolgeSec($("bolgeGir").value.trim());
   $("bolgeBitti").onclick = async () => {
