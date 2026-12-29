@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<link rel="manifest" href="/manifest.json" />
+<meta name="theme-color" content="#121212" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="Depomax" />
+<link rel="apple-touch-icon" href="/icon-192.png" />
+<link rel="icon" type="image/svg+xml" href="favicon.svg" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Mal Kabul — Depomax</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.10/minified/html5-qrcode.min.js"></script>
+<style>
+  .ozet { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+  .ozet .kutu { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius); padding: 10px 14px; min-width: 120px; }
+  .ozet .sayi { font-size: 22px; font-weight: 700; }
+  .ozet .etiket { font-size: 11.5px; color: var(--color-ink-soft); text-transform: uppercase; letter-spacing: .04em; }
+  .blok { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 12px; }
+  .blok h4 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--color-amber-dark); }
+  .adim { display: inline-flex; width: 22px; height: 22px; border-radius: 50%; background: var(--color-gold); color: #121212; font-weight: 700; font-size: 12px; align-items: center; justify-content: center; margin-right: 6px; }
+  .sip-kart { border: 1px solid var(--color-border); border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+  .sip-kart:hover { border-color: var(--color-gold); }
+  .sip-kart.secili { border-color: var(--color-gold); background: rgba(196,154,44,.08); }
+  .sip-kart small { color: var(--color-ink-soft); }
+  .firma-sec { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+  .firma-btn { text-align: left; border: 1px solid var(--color-border); border-radius: 8px; padding: 8px 10px; background: var(--color-surface); cursor: pointer; font: inherit; color: inherit; }
+  .firma-btn:hover, .firma-btn.secili { border-color: var(--color-gold); background: rgba(196,154,44,.08); }
+  .firma-btn b { display: block; font-size: 13.5px; }
+  .firma-btn small { color: var(--color-ink-soft); }
+  .ara-sonuc { border: 1px solid var(--color-border); border-radius: 8px; max-height: 260px; overflow: auto; margin-top: 4px; background: var(--color-surface); }
+  .ara-sonuc div { padding: 7px 10px; cursor: pointer; font-size: 13px; border-bottom: 1px solid var(--color-border); }
+  .ara-sonuc div:hover { background: rgba(196,154,44,.1); }
+  .kalem { border: 1px solid var(--color-border); border-left: 4px solid var(--color-border-strong); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
+  .kalem.tam { border-left-color: var(--color-green); }
+  .kalem.fark { border-left-color: var(--color-amber); }
+  .kalem.red { border-left-color: var(--color-red); }
+  .kalem-ust { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
+  .kalem-ad { font-weight: 700; font-size: 14px; }
+  .kalem-alt { font-size: 12px; color: var(--color-ink-soft); }
+  .kalem-izgara { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-top: 8px; }
+  .kalem-izgara label { font-size: 11px; color: var(--color-ink-soft); font-weight: 600; display: block; margin-bottom: 3px; }
+  .kalem-izgara .input, .kalem-izgara .select { width: 100%; padding: 7px 8px; }
+  .kalem-izgara .genis { grid-column: span 2; }
+  .fark-yazi { font-size: 12px; margin-top: 6px; }
+  .fark-yazi .badge { font-size: 11px; }
+  .mk { background: var(--color-surface); border: 1px solid var(--color-border); border-left: 4px solid var(--color-border-strong); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 8px; }
+  .mk.onay_bekliyor { border-left-color: var(--color-amber); }
+  .mk.onaylandi { border-left-color: var(--color-green); }
+  .mk.duzeltme { border-left-color: var(--color-red); }
+  .mk-ust { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: flex-start; }
+  .mk-ad { font-weight: 700; font-size: 15px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .mk-alt { font-size: 12.5px; color: var(--color-ink-soft); margin-top: 3px; }
+  .mk-btn { display: flex; gap: 6px; flex-wrap: wrap; }
+  .foto-k { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--color-border); cursor: zoom-in; }
+  .sayi-h { text-align: right; font-variant-numeric: tabular-nums; }
+  .eksi { color: var(--color-red); font-weight: 600; }
+  .arti { color: var(--color-blue); font-weight: 600; }
+  .kucuk-tablo td, .kucuk-tablo th { padding: 6px 8px !important; font-size: 12.5px !important; }
+  .sabit-alt { position: sticky; bottom: 0; background: var(--color-bg); padding: 10px 0; border-top: 1px solid var(--color-border); display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; z-index: 5; }
+  #tarayici { max-width: 360px; margin: 8px 0; }
+  .filtre { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="topbar__brand"><span class="topbar__mark">D</span> Depomax</div>
+    <nav class="topbar__nav" id="topNav">
+      <a class="topbar__link" href="index.html">⬅ Ana Sayfa</a>
+      <a class="topbar__link" href="raf.html" id="rafLink">Raf</a>
+      <a class="topbar__link is-active" href="mal-kabul.html">Mal Kabul</a>
+    </nav>
+    <div class="topbar__user">
+      <span class="role-chip" id="rolEtiketi">…</span>
+      <span id="kullaniciAdi">…</span>
+      <button class="btn btn-ghost btn-sm" id="cikisBtn">Çıkış</button>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="page__header">
+      <div>
+        <div class="page__title">Mal Kabul</div>
+        <div class="page__subtitle" id="altBaslik">Firmadan gelen malı siparişle ve irsaliyeyle karşılaştırarak sayın, rafa yerleştirin.</div>
+      </div>
+      <div class="u-flex" style="gap:8px;flex-wrap:wrap;align-items:center;">
+        <select class="select u-hidden" id="depoSec" style="max-width:190px;">
+          <option value="99">Merkez depo (99)</option>
+          <option value="102">Fabrika (102)</option>
+        </select>
+        <button class="btn btn-primary" id="yeniBtn">+ Yeni mal kabul</button>
+      </div>
+    </div>
+
+    <div class="ozet" id="ozet"></div>
+
+    <div class="toolbar">
+      <div class="toolbar__group">
+        <button class="btn btn-ghost btn-sm is-active" data-sekme="acik">Açık <span class="badge badge-amber" id="sayAcik">0</span></button>
+        <button class="btn btn-ghost btn-sm" data-sekme="onay">Onay bekleyen <span class="badge badge-amber" id="sayOnay">0</span></button>
+        <button class="btn btn-ghost btn-sm" data-sekme="yerlestir" id="yerlestirSekme">Rafa yerleştir <span class="badge badge-red" id="sayYerlestir">0</span></button>
+        <button class="btn btn-ghost btn-sm" data-sekme="gecmis">Onaylanan</button>
+        <button class="btn btn-ghost btn-sm" data-sekme="siparis">Bekleyen siparişler</button>
+        <button class="btn btn-ghost btn-sm" data-sekme="rapor">Rapor</button>
+      </div>
+      <div class="filtre">
+        <input class="input search-input" id="ara" placeholder="Firma, irsaliye no, ürün…" />
+      </div>
+    </div>
+
+    <!-- Liste görünümü -->
+    <div id="listeBlok"><div class="u-text-soft">Yükleniyor…</div></div>
+
+    <!-- Bekleyen siparişler -->
+    <div id="siparisBlok" class="u-hidden">
+      <div class="blok">
+        <div class="u-flex" style="gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+          <div class="u-text-soft" style="font-size:13px;">Mikro'daki açık alış siparişleri (kalan miktarı olanlar). Gelen mal için siparişin üstündeki "Mal kabul başlat"a basın.</div>
+          <div class="u-flex" style="gap:8px;align-items:center;">
+            <label style="font-size:12.5px;"><input type="checkbox" id="sipTumDepo" /> Tüm depolar</label>
+            <button class="btn btn-ghost btn-sm" id="sipYenile">↻ Mikro'dan yenile</button>
+          </div>
+        </div>
+      </div>
+      <div id="siparisListe"></div>
+    </div>
+
+    <!-- Rapor -->
+    <div id="raporBlok" class="u-hidden">
+      <div class="blok filtre">
+        <label style="font-size:12.5px;">Başlangıç <input class="input" type="date" id="rBas" style="max-width:160px;" /></label>
+        <label style="font-size:12.5px;">Bitiş <input class="input" type="date" id="rBit" style="max-width:160px;" /></label>
+        <button class="btn btn-ghost btn-sm" id="rExcel">⬇ Excel (tüm kalemler)</button>
+      </div>
+      <div id="raporIcerik"></div>
+    </div>
+
+    <!-- Form -->
+    <div id="formBlok" class="u-hidden">
+      <div class="blok">
+        <h4><span class="adim">1</span> Firma ve irsaliye</h4>
+        <div id="firmaSecim"></div>
+        <div class="input-row" style="margin-top:10px;">
+          <div class="field"><label>İrsaliye no</label><input class="input u-mono" id="fIrsNo" placeholder="Firmanın irsaliye no" /></div>
+          <div class="field"><label>İrsaliye tarihi</label><input class="input" type="date" id="fIrsTarih" /></div>
+          <div class="field"><label>Kabul günü</label><input class="input" type="date" id="fKabulGun" /></div>
+          <div class="field"><label>Araç plaka / şoför</label><input class="input" id="fArac" placeholder="İsteğe bağlı" /></div>
+        </div>
+        <div class="input-row">
+          <div class="field"><label>İrsaliye fotoğrafı</label><input class="input" type="file" accept="image/*" capture="environment" id="fFoto" /></div>
+          <div class="field"><label>Not</label><input class="input" id="fNot" placeholder="İsteğe bağlı" /></div>
+        </div>
+        <div id="irsIpucu" class="u-text-soft" style="font-size:12.5px;margin-top:-4px;"></div>
+        <div id="fotoOnizle"></div>
+      </div>
+
+      <div class="blok" id="siparisSecBlok">
+        <h4><span class="adim">2</span> Firmanın bekleyen siparişleri</h4>
+        <div id="formSiparisler" class="u-text-soft" style="font-size:13px;">Önce firmayı seçin.</div>
+      </div>
+
+      <div class="blok">
+        <h4><span class="adim">3</span> Gelen ürünler — say, karşılaştır<span id="rafBaslik">, rafa yerleştir</span></h4>
+        <div class="u-flex" style="gap:8px;flex-wrap:wrap;align-items:flex-start;">
+          <div style="flex:1;min-width:240px;position:relative;">
+            <input class="input" id="urunAra" placeholder="Barkod okutun ya da ürün adı / stok kodu yazın…" autocomplete="off" />
+            <div class="ara-sonuc u-hidden" id="urunSonuc"></div>
+          </div>
+          <button class="btn btn-ghost" id="barkodBtn" type="button">📷 Barkod</button>
+        </div>
+        <div id="tarayici" class="u-hidden"></div>
+        <div id="kalemler" style="margin-top:10px;"></div>
+        <div id="kalemOzet" class="u-text-soft" style="font-size:12.5px;"></div>
+      </div>
+
+      <div class="sabit-alt">
+        <button class="btn btn-ghost" id="fVazgec">Kapat</button>
+        <button class="btn btn-danger u-hidden" id="fSil">Taslağı sil</button>
+        <button class="btn btn-ghost" id="fTaslak">💾 Taslak kaydet</button>
+        <button class="btn btn-primary" id="fTamamla">✅ Kabulü tamamla</button>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="modalRoot"></div>
+<script type="module" src="js/mal-kabul.js?v=20261227c"></script>
+</body>
+</html>
