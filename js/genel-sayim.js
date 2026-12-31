@@ -542,7 +542,11 @@ function sayimEkrani(y, sayanModu = false) {
         <div class="ara-sonuc u-hidden" id="urunSonuc"></div></div><button class="btn btn-ghost" id="kameraBtn" type="button">📷 Okut</button></div>
       <div id="tarayici" class="u-hidden"></div>
     </div>
-    <div class="blok"><h4>Son kayıtlarım</h4><div id="kayitlarim" class="u-text-soft" style="font-size:13px;">Henüz kayıt yok.</div>
+    <div class="blok"><h4>Kayıtlar</h4>
+      <div class="u-flex" style="gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+        <button class="btn btn-ghost btn-sm" data-kf="bolge">Bu bölge</button><button class="btn btn-ghost btn-sm" data-kf="benim">Benim</button><button class="btn btn-ghost btn-sm" data-kf="hepsi">Hepsi</button>
+        <input class="input" id="kayitAra" placeholder="Ürün / bölge ara…" style="flex:1;min-width:140px;padding:6px 10px;" /></div>
+      <div id="kayitlarim" class="u-text-soft" style="font-size:13px;">Henüz kayıt yok.</div>
       <div class="u-flex" style="gap:6px;margin-top:10px;flex-wrap:wrap;"><button class="btn btn-ghost btn-sm" id="excelYukleBtn" type="button">⬆ Excel'den yükle</button>
       <button class="btn btn-ghost btn-sm" id="excelSablonBtn" type="button">⬇ Boş Excel şablonu</button></div></div>
     ${sayanModu ? '<div style="text-align:right;"><button class="btn btn-ghost" id="hepsiBitti">Sayımımız bitti, merkeze bildir</button></div>' : ""}`;
@@ -635,7 +639,7 @@ function sayimEkrani(y, sayanModu = false) {
     $("bolmeGir").oninput = () => { bolmeV = $("bolmeGir").value.trim(); try { localStorage.setItem("gsBolme_" + y.id, bolmeV); } catch (e) { /* yok */ } if (secUrun) urunKutuCiz(); };
   }
   if ($("bsRaf")) { $("bsRaf").onclick = () => { bolgeSekme = "raf"; if (bolge.startsWith(GOZ_ON)) bolgeSec(""); else bolgeCiz(); }; $("bsGoz").onclick = () => { bolgeSekme = "goz"; bolgeCiz(); }; }
-  const bolgeSec = (b, odak = true) => { bolge = b; try { localStorage.setItem("gsBolge_" + y.id, b); } catch (e) { /* yok */ } if ($("bolgeGir")) $("bolgeGir").value = !raflar.some((r) => r.ad === b) && !b.startsWith(GOZ_ON) ? b : ""; bolgeCiz(); if (odak && !b.startsWith(GOZ_ON)) $("urunAra").focus(); };
+  const bolgeSec = (b, odak = true) => { bolge = b; setTimeout(kayitlarimCiz, 0); try { localStorage.setItem("gsBolge_" + y.id, b); } catch (e) { /* yok */ } if ($("bolgeGir")) $("bolgeGir").value = !raflar.some((r) => r.ad === b) && !b.startsWith(GOZ_ON) ? b : ""; bolgeCiz(); if (odak && !b.startsWith(GOZ_ON)) $("urunAra").focus(); };
   $("bolgeGir").value = merkez && (raflar.some((r) => r.ad === bolge) || bolge.startsWith(GOZ_ON)) ? "" : bolge;
   $("bolgeGir").onchange = () => bolgeSec($("bolgeGir").value.trim());
   $("bolgeBitti").onclick = async () => {
@@ -649,6 +653,8 @@ function sayimEkrani(y, sayanModu = false) {
     catch (e) { toast(e.code || e.message, "error"); }
   };
 
+  document.querySelectorAll("[data-kf]").forEach((b) => b.onclick = () => { kayitFiltre = b.dataset.kf; kayitlarimCiz(); });
+  $("kayitAra").oninput = () => kayitlarimCiz();
   $("excelYukleBtn").onclick = () => excelYukle(aktifYer);
   $("excelSablonBtn").onclick = () => excelSablon(aktifYer);
   // Yer belgesi canlı (ikinci sayım listesi, biten bölgeler, durum)
@@ -880,29 +886,76 @@ function urunKutuCiz() {
   $("miktarGir").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); kaydet(); } };
 }
 
+let kayitFiltre = "bolge";
 function kayitlarimCiz() {
   const el = $("kayitlarim");
   if (!el) return;
-  const benim = tumSatirlar.filter((s) => s.sayanUid === uid).sort((a, b) => (b.tarih?.seconds || 9e12) - (a.tarih?.seconds || 9e12));
+  document.querySelectorAll("[data-kf]").forEach((b) => b.classList.toggle("is-active", b.dataset.kf === kayitFiltre));
+  const a = norm($("kayitAra")?.value || "");
+  let l = tumSatirlar;
+  if (kayitFiltre === "bolge") l = l.filter((s) => (s.bolge || "") === (bolge || ""));
+  if (kayitFiltre === "benim") l = l.filter((s) => s.sayanUid === uid);
+  if (a) l = l.filter((s) => norm(`${s.ad} ${s.kod} ${s.bolge || ""} ${s.sayan || ""}`).includes(a));
+  // rafta kat/bölmeye göre, diğerlerinde son kayıt üstte
+  l = [...l].sort((p, q) => kayitFiltre === "bolge" && (p.kat || q.kat) ? (p.kat - q.kat) || (p.bolme - q.bolme) || String(p.ad).localeCompare(String(q.ad), "tr")
+    : (q.tarih?.seconds || 9e12) - (p.tarih?.seconds || 9e12));
   const urunSay = new Set(tumSatirlar.map((s) => s.kod)).size;
-  if (!benim.length) { el.innerHTML = `Henüz kaydınız yok. Bu yerde toplam ${tumSatirlar.length} kayıt, ${urunSay} ürün.`; return; }
-  el.innerHTML = `<div class="u-text-soft" style="font-size:12px;margin-bottom:4px;">Sizin ${benim.length} kaydınız · bu yerde toplam ${tumSatirlar.length} kayıt, ${urunSay} ürün</div>` +
-    benim.slice(0, 40).map((s) => `<div class="kayit"><div><b>${kacisEt(s.ad)}</b> ${Number(s.tur) === 2 ? '<span class="badge badge-blue">2.</span>' : ""}<br><small>${kacisEt(s.bolge || "bölgesiz")}${s.kat ? ` · K${s.kat} B${s.bolme}` : ""} · ${saatYaz(s.tarih)}</small></div>
-      <div class="u-flex" style="gap:6px;align-items:center;"><b>${n(s.miktar)} ${kacisEt(s.birim || "")}</b>
-      ${aktifYer?.durum === "sayimda" ? `<button class="btn btn-ghost btn-sm" data-duz="${s.id}">✎</button><button class="btn btn-ghost btn-sm" data-sil="${s.id}">✕</button>` : ""}</div></div>`).join("");
+  const toplam = new Map(); l.forEach((s) => toplam.set(s.kod, (toplam.get(s.kod) || 0) + (Number(s.miktar) || 0)));
+  const baslik = kayitFiltre === "bolge" ? `<b>${kacisEt(bolge || "Bölgesiz")}</b>: ${l.length} kayıt, ${toplam.size} ürün` : kayitFiltre === "benim" ? `Sizin ${l.length} kaydınız` : `${l.length} kayıt`;
+  if (!l.length) { el.innerHTML = `${baslik}. <span class="u-text-soft">Bu yerde toplam ${tumSatirlar.length} kayıt, ${urunSay} ürün.</span>`; return; }
+  const acik = aktifYer?.durum === "sayimda";
+  const yetki = (s) => acik && (admin || s.sayanUid === uid);
+  let sonGrup = null;
+  el.innerHTML = `<div class="u-text-soft" style="font-size:12px;margin-bottom:4px;">${baslik} · bu yerde toplam ${tumSatirlar.length} kayıt, ${urunSay} ürün</div>` +
+    l.slice(0, 200).map((s) => {
+      let grup = "";
+      if (kayitFiltre === "bolge" && s.kat) { const g = `Kat ${s.kat} · Bölme ${s.bolme}`; if (g !== sonGrup) { grup = `<div style="font-weight:700;font-size:12px;margin-top:8px;color:var(--color-amber-dark);">${g}</div>`; sonGrup = g; } }
+      return grup + `<div class="kayit"><div><b>${kacisEt(s.ad)}</b> ${Number(s.tur) === 2 ? '<span class="badge badge-blue">2.</span>' : ""}${s.kaynak === "excel" ? '<span class="badge badge-gray">Excel</span>' : ""}${s.yerine ? '<span class="badge badge-amber">başka gözde</span>' : ""}
+        <br><small>${kayitFiltre !== "bolge" ? kacisEt(s.bolge || "bölgesiz") + (s.kat ? ` · K${s.kat} B${s.bolme}` : "") + " · " : ""}${kacisEt(s.sayan || "")} · ${saatYaz(s.tarih)}${s.duzelten ? " · düzeltildi" : ""}</small></div>
+        <div class="u-flex" style="gap:6px;align-items:center;"><b>${n(s.miktar)} ${kacisEt(s.birim || "")}</b>
+        ${yetki(s) ? `<button class="btn btn-ghost btn-sm" data-duz="${s.id}">✎</button><button class="btn btn-ghost btn-sm" data-sil="${s.id}">✕</button>` : ""}</div></div>`;
+    }).join("") + (l.length > 200 ? `<div class="u-text-soft" style="font-size:12px;">İlk 200 kayıt; aramayla daraltın.</div>` : "");
+  const bul = (id) => tumSatirlar.find((x) => x.id === id);
   el.querySelectorAll("[data-sil]").forEach((b) => b.onclick = async () => {
-    const s = benim.find((x) => x.id === b.dataset.sil);
-    if (!(await onayIste({ baslik: "Kaydı sil", metin: `${s.ad} — ${n(s.miktar)} ${s.birim || ""} silinsin mi?`, onayMetni: "Sil", tehlikeli: true }))) return;
-    try { await deleteDoc(doc(db, "genelSayimSatirlari", s.id)); } catch (e) { toast(e.code || e.message, "error"); }
+    const s = bul(b.dataset.sil);
+    if (!(await onayIste({ baslik: "Kaydı sil", metin: `${kacisEt(s.ad)} — ${n(s.miktar)} ${kacisEt(s.birim || "")} (${kacisEt(s.bolge || "")}) silinsin mi?`, onayMetni: "Sil", tehlikeli: true }))) return;
+    try { await deleteDoc(doc(db, "genelSayimSatirlari", s.id)); toast("Silindi.", "info"); } catch (e) { toast(e.code || e.message, "error"); }
   });
-  el.querySelectorAll("[data-duz]").forEach((b) => b.onclick = async () => {
-    const s = benim.find((x) => x.id === b.dataset.duz);
-    const v = await girdiIste({ baslik: s.ad, etiket: `Yeni miktar (${s.birim || ""})`, varsayilan: String(s.miktar).replace(".", ","), onayMetni: "Kaydet" });
-    if (v == null) return;
-    const m = ondalikOku(v);
-    if (!(m >= 0)) { toast("Geçersiz miktar.", "error"); return; }
-    try { await updateDoc(doc(db, "genelSayimSatirlari", s.id), { miktar: yuv(m), duzelten: ben.ad || ben.subeAdi || "", duzeltme: serverTimestamp() }); } catch (e) { toast(e.code || e.message, "error"); }
-  });
+  el.querySelectorAll("[data-duz]").forEach((b) => b.onclick = () => kayitDuzenle(bul(b.dataset.duz)));
+}
+/* Kayıt düzelt: miktar; rafta kat / bölme; bölgesini değiştirme (başka rafa taşıma) */
+function kayitDuzenle(s) {
+  if (!s) return;
+  const root = $("modalRoot");
+  const raf = raflar.find((r) => r.id === s.rafId), rafli = aktifYer?.tip === "merkez" && !s.gozId && !(s.bolge || "").startsWith(GOZ_ON);
+  root.innerHTML = `<div class="modal-backdrop" data-role="backdrop"><div class="modal" style="max-width:440px;">
+    <h3>${kacisEt(s.ad)}</h3><div class="u-text-soft u-mono" style="font-size:12px;margin-bottom:10px;">${kacisEt(s.kod)} · ${kacisEt(s.sayan || "")}</div>
+    <div class="field"><label>Miktar (${kacisEt(s.birim || "")})</label><input class="input miktar-giris" id="kdMiktar" inputmode="decimal" value="${String(s.miktar).replace(".", ",")}" /></div>
+    ${rafli ? `<div class="field"><label>Raf</label><select class="select" id="kdRaf"><option value="">— Raf dışı / bölgesiz —</option>${raflar.map((r) => `<option value="${r.id}" ${r.id === s.rafId ? "selected" : ""}>${kacisEt(r.ad)}</option>`).join("")}</select></div>
+      <div class="input-row" id="kdKB"><div class="field"><label>Kat</label><input class="input" id="kdKat" inputmode="numeric" value="${s.kat || ""}" /></div>
+      <div class="field"><label>Bölme</label><input class="input" id="kdBolme" inputmode="numeric" value="${s.bolme || ""}" /></div></div>` : ""}
+    <div class="modal__actions"><button class="btn btn-ghost" data-role="iptal">Vazgeç</button><button class="btn btn-primary" data-role="ok">Kaydet</button></div></div></div>`;
+  const kapat = () => { root.innerHTML = ""; };
+  root.querySelector('[data-role="iptal"]').onclick = kapat;
+  const kbGoster = () => { if (!$("kdRaf")) return; const r = raflar.find((x) => x.id === $("kdRaf").value); $("kdKB").classList.toggle("u-hidden", !r || zeminMi(r)); };
+  if ($("kdRaf")) { $("kdRaf").onchange = kbGoster; kbGoster(); }
+  setTimeout(() => { $("kdMiktar").focus(); $("kdMiktar").select(); }, 30);
+  root.querySelector('[data-role="ok"]').onclick = async (ev) => {
+    const m = ondalikOku($("kdMiktar").value);
+    if (!(m >= 0) || $("kdMiktar").value.trim() === "") { toast("Geçersiz miktar.", "error"); return; }
+    const veri = { miktar: yuv(m), duzelten: ben.ad || ben.subeAdi || "", duzeltme: serverTimestamp() };
+    if ($("kdRaf")) {
+      const r = raflar.find((x) => x.id === $("kdRaf").value);
+      if (r) {
+        const z = zeminMi(r), kat = z ? 0 : parseInt($("kdKat").value) || 0, bol = z ? 0 : parseInt($("kdBolme").value) || 0;
+        if (!z && (!kat || !bol)) { toast("Kat ve bölme girin.", "error"); return; }
+        Object.assign(veri, { rafId: r.id, bolge: r.ad, kat, bolme: bol });
+      } else if (s.rafId) Object.assign(veri, { rafId: "", kat: 0, bolme: 0 });
+    }
+    ev.target.disabled = true;
+    try { await updateDoc(doc(db, "genelSayimSatirlari", s.id), veri); kapat(); toast("Düzeltildi.", "success"); }
+    catch (e) { ev.target.disabled = false; toast(e.code || e.message, "error"); }
+  };
 }
 
 /* ============================================================================
