@@ -180,7 +180,8 @@ function sayimDetay(gid) {
           ${eski ? '<div class="gs-alt" style="color:var(--color-red);">Farklar hesaplandıktan sonra yeni kayıt girildi; onaydan önce yeniden hesaplayın.</div>' : ""}
           ${f.durum === "hata" ? `<div class="gs-alt" style="color:var(--color-red);">${kacisEt(f.mesaj || "")}</div>` : ""}${m.durum === "hata" ? `<div class="gs-alt" style="color:var(--color-red);">${kacisEt(m.mesaj || "")}</div>` : ""}
           <div class="gs-btn">
-            ${y.durum !== "onaylandi" ? `<button class="btn btn-ghost btn-sm" data-say="${y.id}">Say</button>` : ""}
+            ${y.durum !== "onaylandi" ? `<button class="btn btn-ghost btn-sm" data-say="${y.id}">Say</button><button class="btn btn-ghost btn-sm" data-excel="${y.id}">⬆ Excel'den yükle</button>` : ""}
+            ${satirlar.some((s) => s.yerKey === y.id && s.yuklemeId) ? `<button class="btn btn-ghost btn-sm" data-yuklemeler="${y.id}">Excel yüklemeleri</button>` : ""}
             <button class="btn btn-ghost btn-sm" data-hesap="${y.id}">${f.durum === "tamam" ? "↻ Farkı yeniden hesapla" : "Farkları hesapla"}</button>
             ${f.durum === "tamam" ? `<button class="btn btn-ghost btn-sm" data-farklar="${y.id}">Farklar</button>` : ""}
             ${y.durum === "sayimda" ? `<button class="btn btn-ghost btn-sm" data-bitir="${y.id}">Sayımı bitir</button>` : ""}
@@ -191,6 +192,8 @@ function sayimDetay(gid) {
       }).join("")}</div>`;
     const yer = (id) => yerler.find((y) => y.id === id);
     $("icerik").querySelectorAll("[data-say]").forEach((b) => b.onclick = () => sayimEkrani(yer(b.dataset.say)));
+    $("icerik").querySelectorAll("[data-excel]").forEach((b) => b.onclick = () => excelYukle(yer(b.dataset.excel)));
+    $("icerik").querySelectorAll("[data-yuklemeler]").forEach((b) => b.onclick = () => yuklemelerModal(yer(b.dataset.yuklemeler), satirlar.filter((s) => s.yerKey === b.dataset.yuklemeler && s.yuklemeId)));
     $("icerik").querySelectorAll("[data-hesap]").forEach((b) => b.onclick = async () => { await updateDoc(doc(db, "genelSayimYerleri", b.dataset.hesap), { fark: { durum: "bekliyor", istek: serverTimestamp() } }); toast("Mikro'dan okunuyor…", "info"); });
     $("icerik").querySelectorAll("[data-farklar]").forEach((b) => b.onclick = () => farklarModal(yer(b.dataset.farklar)));
     $("icerik").querySelectorAll("[data-bitir]").forEach((b) => b.onclick = async () => {
@@ -539,7 +542,9 @@ function sayimEkrani(y, sayanModu = false) {
         <div class="ara-sonuc u-hidden" id="urunSonuc"></div></div><button class="btn btn-ghost" id="kameraBtn" type="button">📷 Okut</button></div>
       <div id="tarayici" class="u-hidden"></div>
     </div>
-    <div class="blok"><h4>Son kayıtlarım</h4><div id="kayitlarim" class="u-text-soft" style="font-size:13px;">Henüz kayıt yok.</div></div>
+    <div class="blok"><h4>Son kayıtlarım</h4><div id="kayitlarim" class="u-text-soft" style="font-size:13px;">Henüz kayıt yok.</div>
+      <div class="u-flex" style="gap:6px;margin-top:10px;flex-wrap:wrap;"><button class="btn btn-ghost btn-sm" id="excelYukleBtn" type="button">⬆ Excel'den yükle</button>
+      <button class="btn btn-ghost btn-sm" id="excelSablonBtn" type="button">⬇ Boş Excel şablonu</button></div></div>
     ${sayanModu ? '<div style="text-align:right;"><button class="btn btn-ghost" id="hepsiBitti">Sayımımız bitti, merkeze bildir</button></div>' : ""}`;
 
   // Bölge
@@ -644,6 +649,8 @@ function sayimEkrani(y, sayanModu = false) {
     catch (e) { toast(e.code || e.message, "error"); }
   };
 
+  $("excelYukleBtn").onclick = () => excelYukle(aktifYer);
+  $("excelSablonBtn").onclick = () => excelSablon(aktifYer);
   // Yer belgesi canlı (ikinci sayım listesi, biten bölgeler, durum)
   dinleyiciler.push(onSnapshot(doc(db, "genelSayimYerleri", y.id), (s) => {
     if (!s.exists() || !$("tekrarBant") || aktifYer?.id !== s.id) return;
@@ -895,5 +902,140 @@ function kayitlarimCiz() {
     const m = ondalikOku(v);
     if (!(m >= 0)) { toast("Geçersiz miktar.", "error"); return; }
     try { await updateDoc(doc(db, "genelSayimSatirlari", s.id), { miktar: yuv(m), duzelten: ben.ad || ben.subeAdi || "", duzeltme: serverTimestamp() }); } catch (e) { toast(e.code || e.message, "error"); }
+  });
+}
+
+/* ============================================================================
+   EXCEL'DEN YÜKLEME — kâğıda / Excel'e sayılanları toplu aktarma
+   Sütunlar (başlık adları esnek): Kod (stok kodu ya da barkod) · Ürün · Miktar · Birim · Bölge · Kat · Bölme
+   ============================================================================ */
+function excelSablon(y) {
+  if (!window.XLSX) { toast("Excel kütüphanesi yüklenemedi.", "error"); return; }
+  const merkez = y?.tip === "merkez";
+  const satir = [["Kod", "Ürün", "Miktar", "Birim", "Bölge", ...(merkez ? ["Kat", "Bölme"] : [])],
+    ["0069", "Lokum Çeşitleri (örnek satır, silin)", 12.5, "KG", merkez ? "A1" : "Ön raf", ...(merkez ? [2, 3] : [])]];
+  const ws = window.XLSX.utils.aoa_to_sheet(satir);
+  ws["!cols"] = [{ wch: 16 }, { wch: 36 }, { wch: 10 }, { wch: 8 }, { wch: 16 }, { wch: 6 }, { wch: 6 }];
+  const wb = window.XLSX.utils.book_new(); window.XLSX.utils.book_append_sheet(wb, ws, "Sayım");
+  window.XLSX.writeFile(wb, `sayim_sablonu_${(y?.ad || "").replace(/[^\wğüşıöçĞÜŞİÖÇ]+/g, "_")}.xlsx`);
+}
+function excelYukle(y) {
+  if (!y) return;
+  if (y.durum !== "sayimda") { toast("Bu yerin sayımı açık değil (önce yeniden açın).", "error"); return; }
+  if (!window.XLSX) { toast("Excel kütüphanesi yüklenemedi.", "error"); return; }
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = ".xlsx,.xls,.csv";
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    try {
+      const wb = window.XLSX.read(await f.arrayBuffer(), { type: "array" });
+      const ham = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: "", raw: true });
+      excelOnizle(y, f.name, excelCoz(y, ham));
+    } catch (e) { toast("Excel okunamadı: " + (e.message || e), "error", 7000); }
+  };
+  inp.click();
+}
+function excelCoz(y, ham) {
+  const bul = (satir, adlar) => satir.findIndex((h) => adlar.includes(norm(h)));
+  let bas = -1, k = {};
+  for (let i = 0; i < Math.min(ham.length, 15); i++) {
+    const r = ham[i].map((x) => String(x));
+    const kod = bul(r, ["kod", "stok kodu", "stok kod", "urun kodu", "stokkodu", "barkod", "kodu"]);
+    const mik = bul(r, ["miktar", "sayilan", "sayilan miktar", "sayim", "adet", "kg", "miktari"]);
+    if (kod >= 0 && mik >= 0) {
+      bas = i;
+      k = { kod, mik, ad: bul(r, ["urun", "urun adi", "ad", "adi", "stok adi", "stok ismi", "isim", "aciklama"]), birim: bul(r, ["birim"]),
+        bolge: bul(r, ["bolge", "raf", "yer", "goz", "reyon"]), kat: bul(r, ["kat"]), bolme: bul(r, ["bolme"]) };
+      break;
+    }
+  }
+  if (bas < 0) throw new Error('Başlık satırı bulunamadı: "Kod" ve "Miktar" sütunları olmalı. Boş şablonu indirip kullanabilirsiniz.');
+  const satirlar = [], hatalar = [];
+  for (let i = bas + 1; i < ham.length; i++) {
+    const r = ham[i], ham_kod = String(r[k.kod] ?? "").trim(), mRaw = r[k.mik];
+    if (!ham_kod && (mRaw === "" || mRaw == null)) continue;
+    const no = i + 1;
+    if (!ham_kod) { hatalar.push(`${no}. satır: kod yok`); continue; }
+    if (mRaw === "" || mRaw == null) { hatalar.push(`${no}. satır (${ham_kod}): miktar yok`); continue; }
+    const m = typeof mRaw === "number" ? mRaw : ondalikOku(mRaw);
+    if (!(m >= 0)) { hatalar.push(`${no}. satır (${ham_kod}): miktar okunamadı`); continue; }
+    const u = barkodBul(ham_kod);
+    const kod = u?.kod || ham_kod, ad = u?.ad || (k.ad >= 0 ? String(r[k.ad] || "").trim() : "") || kod;
+    const birim = u?.birim || (k.birim >= 0 ? String(r[k.birim] || "").trim() : "");
+    let bolgeAd = k.bolge >= 0 ? String(r[k.bolge] || "").trim() : "";
+    const ek = { rafId: "", kat: 0, bolme: 0, gozId: "", gozReyon: "" };
+    if (y.tip === "merkez" && bolgeAd) {
+      const raf = raflar.find((x) => norm(x.ad) === norm(bolgeAd));
+      const goz = gozler.find((g) => norm(gozReyon(g)) === norm(bolgeAd.replace(/^göz:\s*/i, "")) && g.kod === kod);
+      if (raf) {
+        bolgeAd = raf.ad; ek.rafId = raf.id;
+        if (!zeminMi(raf)) { ek.kat = parseInt(r[k.kat]) || 0; ek.bolme = parseInt(r[k.bolme]) || 0; }
+      } else if (goz) { bolgeAd = GOZ_ON + gozReyon(goz); ek.gozId = goz.id; ek.gozReyon = gozReyon(goz); }
+    }
+    satirlar.push({ no, kod, ad, birim, miktar: yuv(m), bolge: bolgeAd, ...ek, tanimli: !!u, barkod: u && ham_kod !== kod ? ham_kod : "" });
+  }
+  return { satirlar, hatalar };
+}
+function excelOnizle(y, dosya, { satirlar, hatalar }) {
+  const root = $("modalRoot");
+  const tanimsiz = satirlar.filter((x) => !x.tanimli);
+  const katsiz = satirlar.filter((x) => x.rafId && !x.kat && !zeminMi(raflar.find((r) => r.id === x.rafId)));
+  const tur2 = new Set(y.tekrar || []);
+  root.innerHTML = `<div class="modal-backdrop" data-role="backdrop"><div class="modal" style="max-width:820px;">
+    <h3>Excel'den yükle — ${kacisEt(y.ad)}</h3>
+    <div class="gs-alt" style="margin-bottom:8px;">${kacisEt(dosya)} · <b>${satirlar.length}</b> satır okunacak${hatalar.length ? ` · <span style="color:var(--color-red)">${hatalar.length} satır atlandı</span>` : ""}</div>
+    ${hatalar.length ? `<details style="margin-bottom:8px;"><summary style="cursor:pointer;color:var(--color-red);font-size:13px;">Atlanan satırlar</summary><div style="font-size:12.5px;">${hatalar.slice(0, 50).map(kacisEt).join("<br>")}</div></details>` : ""}
+    ${tanimsiz.length ? `<p style="font-size:12.5px;background:var(--color-amber-bg);padding:8px;border-radius:8px;">${tanimsiz.length} kod ürün listesinde bulunamadı; dosyadaki kod aynen Mikro stok kodu olarak alınacak (${kacisEt(tanimsiz.slice(0, 5).map((x) => x.kod).join(", "))}${tanimsiz.length > 5 ? "…" : ""}). Farklar hesaplanınca Mikro'daki karşılığı görünür.</p>` : ""}
+    ${katsiz.length ? `<p style="font-size:12.5px;color:var(--color-red);">${katsiz.length} raf satırında kat / bölme yok; raf kaydı güncellenirken o raftaki mevcut yerine yazılır, yoksa 1. kat 1. bölmeye eklenir.</p>` : ""}
+    <div class="table-wrap" style="max-height:45vh;overflow:auto;"><table class="data-table kucuk-tablo"><thead><tr><th>#</th><th>Kod</th><th>Ürün</th><th class="sayi-h">Miktar</th><th>Bölge</th></tr></thead><tbody>
+      ${satirlar.slice(0, 300).map((x) => `<tr class="${x.tanimli ? "" : "row-checked"}"><td>${x.no}</td><td class="u-mono">${kacisEt(x.kod)}</td><td>${kacisEt(x.ad)}${tur2.has(x.kod) ? ' <span class="badge badge-blue">2. sayım</span>' : ""}</td>
+        <td class="sayi-h">${n(x.miktar)} ${kacisEt(x.birim)}</td><td>${kacisEt(x.bolge)}${x.kat ? ` K${x.kat} B${x.bolme}` : ""}</td></tr>`).join("")}</tbody></table></div>
+    ${satirlar.length > 300 ? `<div class="u-text-soft" style="font-size:12px;">İlk 300 satır gösteriliyor.</div>` : ""}
+    <p class="u-text-soft" style="font-size:12.5px;">Satırlar sayıma <b>eklenir</b>: aynı ürün telefonla da sayıldıysa toplanır. Yanlış yüklerseniz admin "Excel yüklemeleri"nden tamamen geri alabilir.</p>
+    <div class="modal__actions"><button class="btn btn-ghost" data-role="iptal">Vazgeç</button><button class="btn btn-primary" data-role="ok" ${satirlar.length ? "" : "disabled"}>${satirlar.length} satırı yükle</button></div></div></div>`;
+  const kapat = () => { root.innerHTML = ""; };
+  root.querySelector('[data-role="iptal"]').onclick = kapat;
+  root.querySelector('[data-role="ok"]').onclick = async (ev) => {
+    ev.target.disabled = true; ev.target.textContent = "Yükleniyor…";
+    const yuklemeId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    try {
+      const veri = (x) => ({
+            gid: y.gid, yerKey: y.id, yerTip: y.tip, subeId: y.subeId || "", kod: x.kod, ad: x.ad, birim: x.birim, miktar: x.miktar,
+            tur: tur2.has(x.kod) ? 2 : 1, bolge: x.bolge, rafId: x.rafId, kat: x.kat, bolme: x.bolme, gozId: x.gozId, gozReyon: x.gozReyon, yerine: "",
+            barkod: x.barkod, kaynak: "excel", yuklemeId, dosya: dosya.slice(0, 80), satirNo: x.no,
+            sayan: (ben.ad || ben.subeAdi || "") + " (Excel)", sayanUid: uid, tarih: serverTimestamp()
+      });
+      for (let i = 0; i < satirlar.length; i += 400) {
+        const parca = satirlar.slice(i, i + 400);
+        try {
+          const b = writeBatch(db);
+          parca.forEach((x) => b.set(doc(collection(db, "genelSayimSatirlari")), veri(x)));
+          await b.commit();
+        } catch (e) {   // toplu yazma kurala takılırsa tek tek yaz
+          for (let j = 0; j < parca.length; j += 20) await Promise.all(parca.slice(j, j + 20).map((x) => addDoc(collection(db, "genelSayimSatirlari"), veri(x))));
+        }
+        ev.target.textContent = `Yükleniyor… ${Math.min(i + 400, satirlar.length)}/${satirlar.length}`;
+      }
+      kapat(); toast(`✓ ${satirlar.length} satır sayıma eklendi.`, "success", 5000);
+    } catch (e) { ev.target.disabled = false; ev.target.textContent = "Tekrar dene"; toast("Yüklenemedi: " + (e.code || e.message) + " (yarısı yüklendiyse admin Excel yüklemelerinden silebilir)", "error", 9000); }
+  };
+}
+function yuklemelerModal(y, satirlar) {
+  const g = new Map();
+  for (const s of satirlar) { const x = g.get(s.yuklemeId) || { id: s.yuklemeId, dosya: s.dosya, sayan: s.sayan, adet: 0, t: s.tarih?.seconds || 0, ids: [] }; x.adet++; x.ids.push(s.id); g.set(s.yuklemeId, x); }
+  const root = $("modalRoot");
+  root.innerHTML = `<div class="modal-backdrop" data-role="backdrop"><div class="modal" style="max-width:600px;">
+    <h3>Excel yüklemeleri — ${kacisEt(y.ad)}</h3>
+    ${[...g.values()].sort((a, b) => b.t - a.t).map((x) => `<div class="kayit"><div><b>${kacisEt(x.dosya || "Excel")}</b><br><small>${x.adet} satır · ${kacisEt(x.sayan || "")} · ${x.t ? new Date(x.t * 1000).toLocaleString("tr-TR") : ""}</small></div>
+      ${y.durum !== "onaylandi" ? `<button class="btn btn-danger btn-sm" data-ysil="${kacisEt(x.id)}">Geri al</button>` : ""}</div>`).join("")}
+    <div class="modal__actions"><button class="btn btn-ghost" data-role="iptal">Kapat</button></div></div></div>`;
+  root.querySelector('[data-role="iptal"]').onclick = () => { root.innerHTML = ""; };
+  root.querySelectorAll("[data-ysil]").forEach((b) => b.onclick = async () => {
+    const x = g.get(b.dataset.ysil);
+    if (!(await onayIste({ baslik: "Yüklemeyi geri al", metin: `${x.dosya} dosyasından gelen ${x.adet} satır silinsin mi?`, onayMetni: "Sil", tehlikeli: true }))) return;
+    try {
+      for (let i = 0; i < x.ids.length; i += 400) { const bt = writeBatch(db); x.ids.slice(i, i + 400).forEach((id) => bt.delete(doc(db, "genelSayimSatirlari", id))); await bt.commit(); }
+      root.innerHTML = ""; toast(`${x.adet} satır silindi.`, "success");
+    } catch (e) { toast(e.code || e.message, "error"); }
   });
 }
